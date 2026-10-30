@@ -16,8 +16,22 @@ android {
         versionName = "0.1.0"
     }
 
+    // Clé de signature fournie par la CI (secrets GitHub). Sans elle, la clé de debug est utilisée.
+    val keystorePath = System.getenv("BULLES_KEYSTORE")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("bulles") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("BULLES_KEYSTORE_PASSWORD")
+                keyAlias = "bulles"
+                keyPassword = System.getenv("BULLES_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("bulles") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
