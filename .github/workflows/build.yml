@@ -19,17 +19,7 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Préparer la clé de signature
-        env:
-          KEYSTORE_B64: ${{ secrets.BULLES_KEYSTORE_B64 }}
-        if: env.KEYSTORE_B64 != ''
-        run: |
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/bulles.jks"
-          echo "BULLES_KEYSTORE=$RUNNER_TEMP/bulles.jks" >> "$GITHUB_ENV"
-
       - name: Compiler
-        env:
-          BULLES_KEYSTORE_PASSWORD: ${{ secrets.BULLES_KEYSTORE_PASSWORD }}
         run: ./gradlew --no-daemon assembleRelease
 
       # Publié comme release GitHub (le quota d'artefacts Actions du compte est plein).

@@ -16,15 +16,18 @@ android {
         versionName = "0.1.0"
     }
 
-    // Clé de signature fournie par la CI (secrets GitHub). Sans elle, la clé de debug est utilisée.
-    val keystorePath = System.getenv("BULLES_KEYSTORE")
+    // Clé de signature permanente, rangée dans le dépôt privé : chaque version s'installe
+    // par-dessus la précédente sans perdre les messages.
+    val signingProps = java.util.Properties().apply {
+        rootProject.file("signing/signing.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
+    }
     signingConfigs {
-        if (keystorePath != null) {
+        if (signingProps.getProperty("storePassword") != null) {
             create("bulles") {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("BULLES_KEYSTORE_PASSWORD")
+                storeFile = rootProject.file("signing/bulles.jks")
+                storePassword = signingProps.getProperty("storePassword")
                 keyAlias = "bulles"
-                keyPassword = System.getenv("BULLES_KEYSTORE_PASSWORD")
+                keyPassword = signingProps.getProperty("storePassword")
             }
         }
     }
