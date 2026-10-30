@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun OnboardingScreen(onMakeDefault: () -> Unit) {
+fun OnboardingScreen(showSettingsHelp: Boolean, onMakeDefault: () -> Unit, onOpenSettings: () -> Unit) {
     val colors = Bulles.colors
     Column(
         Modifier
@@ -57,6 +57,26 @@ fun OnboardingScreen(onMakeDefault: () -> Unit) {
                 .height(52.dp),
         ) {
             Text("Utiliser Bulles pour les SMS", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (showSettingsHelp) {
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Android n'a pas affiché le choix ? Choisissez Bulles vous-même : Réglages › Applications par défaut › Application SMS.",
+                color = colors.text,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onOpenSettings,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.field, contentColor = colors.accent),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text("Ouvrir les réglages", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         Spacer(Modifier.height(12.dp))
         Text(

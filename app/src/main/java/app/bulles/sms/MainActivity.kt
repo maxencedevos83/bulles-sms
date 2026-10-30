@@ -3,6 +3,7 @@ package app.bulles.sms
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.mutableStateListOf
@@ -50,6 +52,9 @@ class MainActivity : FragmentActivity() {
 
     private val stack: SnapshotStateList<Screen> = mutableStateListOf(Screen.Home)
     private var resumeTick by mutableIntStateOf(0)
+
+    /** Vrai si la demande de rôle SMS n'a rien donné : on propose les réglages Android. */
+    private var roleFailed by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -176,6 +181,7 @@ class MainActivity : FragmentActivity() {
 
     private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         resumeTick++
+        if (!isDefaultSmsApp()) roleFailed = true
         if (isDefaultSmsApp()) {
             val wanted = buildList {
                 add(Manifest.permission.READ_SMS)
@@ -193,15 +199,41 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun DefaultAppGate() {
-        OnboardingScreen(onMakeDefault = {
-            val request = if (Build.VERSION.SDK_INT >= 29) {
-                getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_SMS)
-            } else {
-                @Suppress("DEPRECATION")
-                Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT)
-                    .putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, packageName)
+        OnboardingScreen(
+            showSettingsHelp = roleFailed,
+            onMakeDefault = {
+                val request = if (Build.VERSION.SDK_INT >= 29) {
+                    val roles = getSystemService(RoleManager::class.java)
+                    if (roles.isRoleAvailable(RoleManager.ROLE_SMS)) roles.createRequestRoleIntent(RoleManager.ROLE_SMS) else null
+                } else {
+                    @Suppress("DEPRECATION")
+                    Intent(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT)
+                        .putExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, packageName)
+                }
+                try {
+                    if (request != null) roleRequest.launch(request) else roleFailed = true
+                } catch (e: Exception) {
+                    roleFailed = true
+                }
+            },
+            onOpenSettings = ::openDefaultAppsSettings,
+        )
+    }
+
+    /** Réglages Android › Applications par défaut › Application SMS. */
+    private fun openDefaultAppsSettings() {
+        val intents = listOf(
+            Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+            Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+        for (intent in intents) {
+            try {
+                startActivity(intent)
+                return
+            } catch (e: Exception) {
+                // On essaie l'écran suivant.
             }
-            roleRequest.launch(request)
-        })
+        }
     }
 }
