@@ -36,6 +36,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,10 +52,11 @@ import androidx.compose.ui.unit.sp
 import app.bulles.sms.BullesApp
 import app.bulles.sms.data.Contacts
 import app.bulles.sms.data.Conversation
+import app.bulles.sms.data.Phone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private data class ConversationRow(val conversation: Conversation, val name: String?)
+private data class ConversationRow(val conversation: Conversation, val name: String?, val group: Boolean)
 
 @Composable
 fun ConversationListScreen(
@@ -67,10 +70,18 @@ fun ConversationListScreen(
     val version by repo.changes.collectAsState()
     val rows by produceState(initialValue = emptyList<ConversationRow>(), version) {
         value = withContext(Dispatchers.IO) {
-            repo.conversations().map { ConversationRow(it, Contacts.name(context, it.address)) }
+            repo.conversations().map { c ->
+                val name = if (Phone.isGroup(c.address)) {
+                    Phone.split(c.address).joinToString(", ") { Contacts.name(context, it) ?: it }
+                } else {
+                    Contacts.name(context, c.address)
+                }
+                ConversationRow(c, name, Phone.isGroup(c.address))
+            }
         }
     }
     var query by rememberSaveable { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     var toDelete by remember { mutableStateOf<ConversationRow?>(null) }
 
     val filtered = if (query.isBlank()) rows else rows.filter { row ->
@@ -143,7 +154,7 @@ fun ConversationListScreen(
             text = { Text("Tous les messages avec ${row.name ?: row.conversation.address} seront effacés de cet appareil.") },
             confirmButton = {
                 TextButton(onClick = {
-                    repo.deleteConversation(row.conversation.key)
+                    scope.launch(Dispatchers.IO) { repo.deleteConversation(row.conversation.key) }
                     toDelete = null
                 }) { Text("Supprimer", color = colors.danger) }
             },
@@ -202,7 +213,7 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                 )
             }
         }
-        Avatar(row.name, 46.dp, Modifier.padding(vertical = 10.dp))
+        Avatar(if (row.group) null else row.name, 46.dp, Modifier.padding(vertical = 10.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(
@@ -223,7 +234,7 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                 Chevron()
             }
             Text(
-                (if (c.lastOutgoing) "Vous : " else "") + c.lastBody,
+                (if (c.lastOutgoing) "Vous : " else "") + c.lastBody.ifBlank { if (c.lastHasImage) "Photo" else "MMS" },
                 color = colors.secondaryText,
                 fontSize = 15.sp,
                 maxLines = 2,

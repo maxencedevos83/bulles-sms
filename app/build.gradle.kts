@@ -87,4 +87,5 @@ dependencies {
     // Base de données chiffrée (AES-256) — https://www.zetetic.net/sqlcipher/
     implementation("net.zetetic:sqlcipher-android:4.6.1@aar")
     implementation("androidx.sqlite:sqlite:2.4.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 }

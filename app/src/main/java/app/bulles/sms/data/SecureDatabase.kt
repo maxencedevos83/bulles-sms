@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 /** Base SQLCipher (AES-256) : les messages ne sont jamais stockés en clair sur le disque. */
 object SecureDatabase {
     private const val NAME = "bulles.db"
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     fun open(context: Context): SupportSQLiteDatabase {
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -33,11 +33,33 @@ object SecureDatabase {
                     db.execSQL(
                         "CREATE UNIQUE INDEX idx_messages_dedup ON messages(thread_key, date, outgoing, body)"
                     )
+                    upgradeToV2(db)
                 }
 
-                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    if (oldVersion < 2) upgradeToV2(db)
+                }
             })
             .build()
         return SupportOpenHelperFactory(DatabaseKey.get(context)).create(config).writableDatabase
+    }
+
+    /** MMS : expéditeur dans les groupes, téléchargement en attente, pièces jointes chiffrées. */
+    private fun upgradeToV2(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN sender TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN kind INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN mms_url TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN mms_txid TEXT")
+        db.execSQL(
+            """
+            CREATE TABLE attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                mime TEXT NOT NULL,
+                data BLOB NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX idx_attachments_message ON attachments(message_id)")
     }
 }

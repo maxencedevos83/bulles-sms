@@ -50,7 +50,17 @@ import app.bulles.sms.data.Phone
 import app.bulles.sms.data.Status
 import app.bulles.sms.security.AppLock
 import app.bulles.sms.sms.Notifications
-import app.bulles.sms.sms.SmsSender
+import app.bulles.sms.sms.Outbox
+import app.bulles.sms.mms.MmsSender
+import app.bulles.sms.data.Kind
+import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.aspectRatio
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,26 +80,28 @@ private sealed interface ChatItem {
         val firstInGroup: Boolean,
         val lastInGroup: Boolean,
         val showStatus: Boolean,
+        val showSender: Boolean,
     ) : ChatItem {
         override val key get() = "msg-${message.id}"
     }
 }
 
 /** Regroupe les bulles consécutives et insère les séparateurs horodatés. */
-private fun buildItems(messages: List<Message>): List<ChatItem> {
+private fun buildItems(messages: List<Message>, group: Boolean): List<ChatItem> {
     val lastOutgoingId = messages.lastOrNull { it.outgoing }?.id
     val items = ArrayList<ChatItem>(messages.size + 8)
     messages.forEachIndexed { i, m ->
         val prev = messages.getOrNull(i - 1)
         val next = messages.getOrNull(i + 1)
         if (prev == null || m.date - prev.date > SEPARATOR_GAP_MS) items += ChatItem.Separator(m.date)
-        val first = prev == null || prev.outgoing != m.outgoing || m.date - prev.date > GROUP_GAP_MS
-        val last = next == null || next.outgoing != m.outgoing || next.date - m.date > GROUP_GAP_MS
+        val first = prev == null || prev.outgoing != m.outgoing || prev.sender != m.sender || m.date - prev.date > GROUP_GAP_MS
+        val last = next == null || next.outgoing != m.outgoing || next.sender != m.sender || next.date - m.date > GROUP_GAP_MS
         items += ChatItem.Bubble(
             message = m,
             firstInGroup = first,
             lastInGroup = last,
             showStatus = m.outgoing && (m.id == lastOutgoingId || m.status == Status.FAILED),
+            showSender = group && !m.outgoing && first,
         )
     }
     return items
@@ -102,13 +114,18 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     val colors = Bulles.colors
     val scope = rememberCoroutineScope()
     val threadKey = remember(address) { Phone.key(address) }
-    val name = remember(address) { Contacts.name(context, address) }
+    val group = remember(address) { Phone.isGroup(address) }
+    val name = remember(address) {
+        if (group) Phone.split(address).joinToString(", ") { Contacts.name(context, it) ?: it }
+        else Contacts.name(context, address)
+    }
 
     val version by repo.changes.collectAsState()
     val items by produceState(initialValue = emptyList<ChatItem>(), version, threadKey) {
-        value = withContext(Dispatchers.IO) { buildItems(repo.messages(threadKey)).asReversed() }
+        value = withContext(Dispatchers.IO) { buildItems(repo.messages(threadKey), group).asReversed() }
     }
     var draft by rememberSaveable(address) { mutableStateOf(initialDraft) }
+    var images by remember(address) { mutableStateOf(emptyList<Uri>()) }
     val listState = rememberLazyListState()
 
     DisposableEffect(threadKey) {
@@ -121,8 +138,8 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) listState.animateScrollToItem(0) }
 
-    fun send(body: String) {
-        scope.launch(Dispatchers.IO) { SmsSender.send(context, address, body) }
+    fun send(body: String, picked: List<Uri>) {
+        scope.launch(Dispatchers.IO) { Outbox.send(context, address, body, Outbox.prepareImages(context, picked)) }
     }
 
     Column(
@@ -130,7 +147,7 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             .fillMaxSize()
             .background(colors.background)
     ) {
-        ConversationHeader(name = name, address = address, onBack = onBack)
+        ConversationHeader(name = name, address = address, group = group, onBack = onBack)
         BoxWithConstraints(Modifier.weight(1f)) {
             val maxBubble = maxWidth * 0.75f
             LazyColumn(
@@ -155,10 +172,15 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                             item = item,
                             maxWidth = maxBubble,
                             onRetry = {
-                                repo.deleteMessage(item.message.id)
-                                send(item.message.body)
+                                scope.launch(Dispatchers.IO) {
+                                    if (item.message.kind == Kind.MMS_PENDING) {
+                                        MmsSender.download(context, item.message.id)
+                                    } else {
+                                        Outbox.retry(context, item.message)
+                                    }
+                                }
                             },
-                            onDelete = { repo.deleteMessage(item.message.id) },
+                            onDelete = { scope.launch(Dispatchers.IO) { repo.deleteMessage(item.message.id) } },
                         )
                     }
                 }
@@ -167,11 +189,15 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
         ComposerBar(
             text = draft,
             onTextChange = { draft = it },
+            images = images,
+            onImagesChange = { images = it },
             onSend = {
                 val body = draft.trim()
-                if (body.isNotEmpty()) {
+                if (body.isNotEmpty() || images.isNotEmpty()) {
+                    val picked = images
                     draft = ""
-                    send(body)
+                    images = emptyList()
+                    send(body, picked)
                 }
             },
         )
@@ -179,7 +205,7 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
 }
 
 @Composable
-private fun ConversationHeader(name: String?, address: String, onBack: () -> Unit) {
+private fun ConversationHeader(name: String?, address: String, group: Boolean, onBack: () -> Unit) {
     val colors = Bulles.colors
     Column(
         Modifier
@@ -201,10 +227,20 @@ private fun ConversationHeader(name: String?, address: String, onBack: () -> Uni
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Avatar(name, 44.dp)
+                Avatar(if (group) null else name, 44.dp)
                 Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(name ?: address, color = colors.text, fontSize = 12.sp)
+                Row(
+                    Modifier.widthIn(max = 240.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        name ?: address,
+                        color = colors.text,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                     Spacer(Modifier.width(3.dp))
                     Chevron(modifier = Modifier.padding(top = 1.dp))
                 }
@@ -226,6 +262,7 @@ private fun MessageBubble(
     val m = item.message
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
+    var viewer by remember { mutableStateOf<Long?>(null) }
 
     // Coins réduits côté expéditeur pour relier visuellement les bulles d'un même groupe.
     val big = 18.dp
@@ -244,31 +281,70 @@ private fun MessageBubble(
             .padding(top = if (item.firstInGroup) 6.dp else 1.dp),
         horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start,
     ) {
-        Box {
-            val background = if (m.outgoing) {
-                Modifier.background(colors.sentBubble, shape)
-            } else {
-                Modifier.background(colors.receivedBubble, shape)
-            }
+        if (item.showSender && m.sender != null) {
+            val context = LocalContext.current
+            val senderName = remember(m.sender) { Contacts.name(context, m.sender) ?: m.sender }
             Text(
-                m.body,
-                color = if (m.outgoing) colors.sentText else colors.receivedText,
-                fontSize = 17.sp,
-                lineHeight = 22.sp,
-                modifier = Modifier
-                    .widthIn(max = maxWidth)
-                    .clip(shape)
-                    .then(background)
-                    .combinedClickable(onClick = {}, onLongClick = { menu = true })
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                senderName,
+                color = colors.secondaryText,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
             )
+        }
+        Box {
+            Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
+                for (a in m.attachments) {
+                    if (a.mime.startsWith("image/")) {
+                        AttachmentImage(
+                            id = a.id,
+                            maxWidth = maxWidth,
+                            onClick = { viewer = a.id },
+                            onLongClick = { menu = true },
+                        )
+                        Spacer(Modifier.height(2.dp))
+                    }
+                }
+                val label = when {
+                    m.kind == Kind.MMS_PENDING && m.status == Status.FAILED -> "MMS non téléchargé · Touchez pour réessayer"
+                    m.kind == Kind.MMS_PENDING -> "Téléchargement du MMS…"
+                    else -> m.body
+                }
+                if (label.isNotEmpty()) {
+                    val background = if (m.outgoing) {
+                        Modifier.background(colors.sentBubble, shape)
+                    } else {
+                        Modifier.background(colors.receivedBubble, shape)
+                    }
+                    Text(
+                        label,
+                        color = when {
+                            m.kind == Kind.MMS_PENDING -> colors.secondaryText
+                            m.outgoing -> colors.sentText
+                            else -> colors.receivedText
+                        },
+                        fontSize = if (m.kind == Kind.MMS_PENDING) 15.sp else 17.sp,
+                        lineHeight = 22.sp,
+                        modifier = Modifier
+                            .widthIn(max = maxWidth)
+                            .clip(shape)
+                            .then(background)
+                            .combinedClickable(
+                                onClick = { if (m.kind == Kind.MMS_PENDING && m.status == Status.FAILED) onRetry() },
+                                onLongClick = { menu = true },
+                            )
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
+            }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Copier") }, onClick = {
-                    clipboard.setText(AnnotatedString(m.body))
-                    menu = false
-                })
+                if (m.body.isNotEmpty()) {
+                    DropdownMenuItem(text = { Text("Copier") }, onClick = {
+                        clipboard.setText(AnnotatedString(m.body))
+                        menu = false
+                    })
+                }
                 if (m.status == Status.FAILED) {
-                    DropdownMenuItem(text = { Text("Renvoyer") }, onClick = {
+                    DropdownMenuItem(text = { Text(if (m.kind == Kind.MMS_PENDING) "Télécharger" else "Renvoyer") }, onClick = {
                         menu = false
                         onRetry()
                     })
@@ -279,7 +355,8 @@ private fun MessageBubble(
                 })
             }
         }
-        if (item.showStatus) {
+        viewer?.let { id -> ImageViewer(id) { viewer = null } }
+        if (item.showStatus && m.kind != Kind.MMS_PENDING) {
             val (label, color) = when (m.status) {
                 Status.PENDING -> "Envoi…" to colors.secondaryText
                 Status.SENT -> "Envoyé" to colors.secondaryText
@@ -298,6 +375,53 @@ private fun MessageBubble(
                         .then(if (m.status == Status.FAILED) Modifier.clickable(onClick = onRetry) else Modifier),
                 )
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AttachmentImage(id: Long, maxWidth: androidx.compose.ui.unit.Dp, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val image by rememberAttachmentImage(id, maxSize = 720)
+    val colors = Bulles.colors
+    val bitmap = image
+    val shape = RoundedCornerShape(18.dp)
+    if (bitmap == null) {
+        Box(
+            Modifier
+                .size(width = 200.dp, height = 150.dp)
+                .clip(shape)
+                .background(colors.field)
+        )
+    } else {
+        val ratio = (bitmap.width.toFloat() / bitmap.height).coerceIn(0.5f, 2f)
+        Image(
+            bitmap,
+            contentDescription = "Photo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .widthIn(max = maxWidth.coerceAtMost(260.dp))
+                .aspectRatio(ratio)
+                .heightIn(max = 340.dp)
+                .clip(shape)
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        )
+    }
+}
+
+/** Photo en plein écran, fond noir. */
+@Composable
+private fun ImageViewer(id: Long, onDismiss: () -> Unit) {
+    val image by rememberAttachmentImage(id, maxSize = 2048)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(androidx.compose.ui.graphics.Color.Black)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) {
+            image?.let { Image(it, contentDescription = "Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
         }
     }
 }

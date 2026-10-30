@@ -26,6 +26,11 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         status: Int,
         read: Boolean,
         notify: Boolean = true,
+        kind: Int = Kind.SMS,
+        sender: String? = null,
+        attachments: List<NewAttachment> = emptyList(),
+        mmsUrl: String? = null,
+        mmsTransactionId: String? = null,
     ): Long {
         val values = ContentValues().apply {
             put("thread_key", Phone.key(address))
@@ -35,8 +40,28 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             put("outgoing", if (outgoing) 1 else 0)
             put("status", status)
             put("read", if (read) 1 else 0)
+            put("kind", kind)
+            put("sender", sender)
+            put("mms_url", mmsUrl)
+            put("mms_txid", mmsTransactionId)
         }
-        val id = db.insert("messages", SQLiteDatabase.CONFLICT_IGNORE, values)
+        db.beginTransaction()
+        val id: Long
+        try {
+            id = db.insert("messages", SQLiteDatabase.CONFLICT_IGNORE, values)
+            if (id != -1L) {
+                for (a in attachments) {
+                    db.insert("attachments", SQLiteDatabase.CONFLICT_NONE, ContentValues().apply {
+                        put("message_id", id)
+                        put("mime", a.mime)
+                        put("data", a.data)
+                    })
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         if (notify) notifyChanged()
         return id
     }
@@ -56,7 +81,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
     fun conversations(): List<Conversation> {
         val sql = """
             SELECT m.thread_key, m.address, m.body, m.date, m.outgoing,
-                   (SELECT COUNT(*) FROM messages u WHERE u.thread_key = m.thread_key AND u.read = 0)
+                   (SELECT COUNT(*) FROM messages u WHERE u.thread_key = m.thread_key AND u.read = 0),
+                   EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.mime LIKE 'image/%')
             FROM messages m
             WHERE m.id = (SELECT x.id FROM messages x WHERE x.thread_key = m.thread_key
                           ORDER BY x.date DESC, x.id DESC LIMIT 1)
@@ -73,6 +99,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             lastDate = c.getLong(3),
                             lastOutgoing = c.getInt(4) == 1,
                             unread = c.getInt(5),
+                            lastHasImage = c.getInt(6) == 1,
                         )
                     )
                 }
@@ -82,12 +109,19 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
 
     fun messages(threadKey: String): List<Message> =
         db.query(
-            "SELECT id, address, body, date, outgoing, status, read FROM messages " +
-                "WHERE thread_key = ? ORDER BY date ASC, id ASC",
+            """
+            SELECT m.id, m.address, m.body, m.date, m.outgoing, m.status, m.read, m.kind, m.sender,
+                   (SELECT group_concat(a.id || ':' || a.mime, '|') FROM attachments a WHERE a.message_id = m.id)
+            FROM messages m WHERE m.thread_key = ? ORDER BY m.date ASC, m.id ASC
+            """.trimIndent(),
             arrayOf(threadKey)
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
+                    val attachments = c.getString(9).orEmpty()
+                        .split('|')
+                        .filter { it.isNotEmpty() }
+                        .map { Attachment(it.substringBefore(':').toLong(), it.substringAfter(':')) }
                     add(
                         Message(
                             id = c.getLong(0),
@@ -97,11 +131,28 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             outgoing = c.getInt(4) == 1,
                             status = c.getInt(5),
                             read = c.getInt(6) == 1,
+                            kind = c.getInt(7),
+                            sender = c.getString(8),
+                            attachments = attachments,
                         )
                     )
                 }
             }
         }
+
+    fun attachmentData(id: Long): ByteArray? =
+        db.query("SELECT data FROM attachments WHERE id = ?", arrayOf(id)).use { c ->
+            if (c.moveToFirst()) c.getBlob(0) else null
+        }
+
+    /** Adresse de téléchargement d'un MMS en attente. */
+    fun pendingMms(id: Long): Pair<String, String?>? =
+        db.query("SELECT mms_url, mms_txid FROM messages WHERE id = ? AND kind = ?", arrayOf(id, Kind.MMS_PENDING)).use { c ->
+            if (c.moveToFirst() && c.getString(0) != null) c.getString(0) to c.getString(1) else null
+        }
+
+    fun hasMmsTransaction(transactionId: String): Boolean =
+        db.query("SELECT 1 FROM messages WHERE mms_txid = ? LIMIT 1", arrayOf(transactionId)).use { it.moveToFirst() }
 
     @Synchronized
     fun markRead(threadKey: String) {
@@ -123,12 +174,14 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
 
     @Synchronized
     fun deleteMessage(id: Long) {
+        db.delete("attachments", "message_id = ?", arrayOf(id))
         db.delete("messages", "id = ?", arrayOf(id))
         notifyChanged()
     }
 
     @Synchronized
     fun deleteConversation(threadKey: String) {
+        db.delete("attachments", "message_id IN (SELECT id FROM messages WHERE thread_key = ?)", arrayOf(threadKey))
         db.delete("messages", "thread_key = ?", arrayOf(threadKey))
         notifyChanged()
     }

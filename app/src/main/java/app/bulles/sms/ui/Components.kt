@@ -1,6 +1,19 @@
 package app.bulles.sms.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,16 +120,24 @@ fun SendButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modif
     }
 }
 
-/** Barre de saisie arrondie avec bouton d'envoi intégré. */
+/** Barre de saisie arrondie avec bouton photo et bouton d'envoi intégré. */
 @Composable
 fun ComposerBar(
     text: String,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
     enabled: Boolean = true,
+    images: List<Uri> = emptyList(),
+    onImagesChange: ((List<Uri>) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = Bulles.colors
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGES)
+    ) { picked ->
+        if (picked.isNotEmpty()) onImagesChange?.invoke((images + picked).distinct().take(MAX_IMAGES))
+    }
+    val canSend = text.isNotBlank() || images.isNotEmpty()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -126,39 +147,98 @@ fun ComposerBar(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 36.dp)
-                .border(1.dp, colors.separator, RoundedCornerShape(18.dp))
-                .padding(start = 14.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        if (onImagesChange != null) {
             Box(
                 Modifier
-                    .weight(1f)
-                    .padding(vertical = 5.dp)
+                    .padding(end = 8.dp, bottom = 2.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.field)
+                    .clickable {
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                if (text.isEmpty()) {
-                    Text("SMS", color = colors.secondaryText, fontSize = 17.sp)
-                }
-                BasicTextField(
-                    value = text,
-                    onValueChange = onTextChange,
-                    textStyle = TextStyle(color = colors.text, fontSize = 17.sp),
-                    cursorBrush = SolidColor(colors.accent),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Icon(Icons.Filled.Add, contentDescription = "Ajouter une photo", tint = colors.secondaryText, modifier = Modifier.size(22.dp))
             }
-            if (text.isNotBlank()) {
-                SendButton(enabled = enabled, onClick = onSend)
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .border(1.dp, colors.separator, RoundedCornerShape(18.dp))
+        ) {
+            if (images.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (uri in images) {
+                        Box {
+                            val thumb by rememberUriThumbnail(uri)
+                            Box(
+                                Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.field)
+                            ) {
+                                thumb?.let {
+                                    Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(3.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x99000000))
+                                    .clickable { onImagesChange?.invoke(images - uri) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Retirer", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp)
+                    .padding(start = 14.dp, end = 3.dp, top = 3.dp, bottom = 3.dp),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 5.dp)
+                ) {
+                    if (text.isEmpty()) {
+                        Text("Message", color = colors.secondaryText, fontSize = 17.sp)
+                    }
+                    BasicTextField(
+                        value = text,
+                        onValueChange = onTextChange,
+                        textStyle = TextStyle(color = colors.text, fontSize = 17.sp),
+                        cursorBrush = SolidColor(colors.accent),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (canSend) {
+                    SendButton(enabled = enabled, onClick = onSend)
+                }
             }
         }
     }
 }
+
+private const val MAX_IMAGES = 5
 
 @Composable
 fun Hairline(modifier: Modifier = Modifier) {

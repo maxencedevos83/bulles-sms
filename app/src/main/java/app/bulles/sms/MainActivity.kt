@@ -3,6 +3,7 @@ package app.bulles.sms
 import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Telephony
@@ -27,7 +28,7 @@ import app.bulles.sms.data.SystemImport
 import app.bulles.sms.security.AppLock
 import app.bulles.sms.sms.Notifications
 import app.bulles.sms.sms.Recipients
-import app.bulles.sms.sms.SmsSender
+import app.bulles.sms.sms.Outbox
 import app.bulles.sms.ui.BullesTheme
 import app.bulles.sms.ui.ConversationListScreen
 import app.bulles.sms.ui.ConversationScreen
@@ -75,6 +76,19 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick++
+        importOnce()
+    }
+
+    /** Au premier lancement (ou après la mise à jour MMS), on recopie tous les messages du téléphone. */
+    private fun importOnce() {
+        val settings = Settings(this)
+        if (settings.importDone || !isDefaultSmsApp()) return
+        if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return
+        settings.importDone = true
+        lifecycleScope.launch(Dispatchers.IO) {
+            val ok = runCatching { SystemImport.run(applicationContext, BullesApp.repo(applicationContext)) }.isSuccess
+            if (!ok) settings.importDone = false
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -141,8 +155,10 @@ class MainActivity : FragmentActivity() {
             is Screen.NewMessage -> NewMessageScreen(
                 initialDraft = screen.draft,
                 onCancel = ::pop,
-                onSend = { address, body ->
-                    lifecycleScope.launch(Dispatchers.IO) { SmsSender.send(applicationContext, address, body) }
+                onSend = { address, body, images ->
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        Outbox.send(applicationContext, address, body, Outbox.prepareImages(applicationContext, images))
+                    }
                     stack[stack.lastIndex] = Screen.Conversation(address)
                 },
             )
@@ -155,10 +171,7 @@ class MainActivity : FragmentActivity() {
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         Contacts.clearCache()
-        // Première installation : on recopie les SMS existants dans la base chiffrée.
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { SystemImport.run(applicationContext, BullesApp.repo(applicationContext)) }
-        }
+        importOnce()
     }
 
     private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -168,7 +181,10 @@ class MainActivity : FragmentActivity() {
                 add(Manifest.permission.READ_SMS)
                 add(Manifest.permission.SEND_SMS)
                 add(Manifest.permission.RECEIVE_SMS)
+                add(Manifest.permission.RECEIVE_MMS)
                 add(Manifest.permission.READ_CONTACTS)
+                add(Manifest.permission.READ_PHONE_STATE)
+                add(Manifest.permission.READ_PHONE_NUMBERS)
                 if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             }
             permissionRequest.launch(wanted.toTypedArray())

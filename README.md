@@ -25,8 +25,9 @@ Le code et les visuels sont originaux.
   future option de Bulles qui chiffrerait le texte entre deux utilisateurs de Bulles.
 - **Le clavier** peut mémoriser ce que vous tapez (Gboard notamment). Un clavier libre comme
   FlorisBoard ou HeliBoard évite ça.
-- **Les MMS** (photos, groupes) ne sont pas encore pris en charge : une notification vous prévient
-  si vous en recevez un.
+- **Les MMS** nécessitent les données mobiles activées. Bulles n'y accède pas lui-même : c'est le
+  service MMS intégré à Android qui télécharge et envoie, Bulles garde donc zéro permission Internet.
+  Les photos sont prises en charge ; vidéos, audios et cartes de contact ne le sont pas encore.
 - Si vous revenez à une autre app SMS, les messages reçus pendant l'utilisation de Bulles
   restent dans Bulles (ils ne sont pas dans le stockage système).
 
@@ -37,7 +38,8 @@ Le code et les visuels sont originaux.
 - Conversation avec bulles groupées, séparateurs horodatés, copie / suppression d'un message
 - Nouveau message avec suggestions de contacts
 - Réponse rapide par SMS depuis un appel entrant, ouverture des liens `sms:`
-- Import des SMS déjà présents sur le téléphone (vers la base chiffrée)
+- MMS : envoi et réception de photos (jusqu'à 5 par message, compressées automatiquement), conversations de groupe
+- Import automatique de tous les SMS et MMS déjà présents sur le téléphone (vers la base chiffrée), relançable dans les réglages
 - Mode clair et sombre
 
 ## Compiler

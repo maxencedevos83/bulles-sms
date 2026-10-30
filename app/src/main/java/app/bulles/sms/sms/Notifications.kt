@@ -38,14 +38,23 @@ object Notifications {
             PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission")
-    fun showIncoming(context: Context, address: String, body: String) {
+    fun showIncoming(context: Context, address: String, body: String, sender: String? = null) {
         if (!canNotify(context)) return
         val key = Phone.key(address)
         if (AppLock.isForeground && AppLock.visibleThreadKey == key) return
 
         val hide = Settings(context).hideNotificationContent
-        val title = if (hide) "Nouveau message" else Contacts.name(context, address) ?: address
-        val text = if (hide) "Ouvrez Bulles pour le lire" else body
+        val group = Phone.isGroup(address)
+        val title = when {
+            hide -> "Nouveau message"
+            group -> Phone.split(address).joinToString(", ") { Contacts.name(context, it) ?: it }
+            else -> Contacts.name(context, address) ?: address
+        }
+        val text = when {
+            hide -> "Ouvrez Bulles pour le lire"
+            group && sender != null -> "${Contacts.name(context, sender) ?: sender} : $body"
+            else -> body
+        }
 
         val open = PendingIntent.getActivity(
             context,
@@ -77,13 +86,13 @@ object Notifications {
     }
 
     @SuppressLint("MissingPermission")
-    fun showMmsUnsupported(context: Context) {
+    fun showMmsDownloadFailed(context: Context) {
         if (!canNotify(context)) return
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
             .setSmallIcon(R.drawable.ic_stat_message)
             .setColor(ACCENT)
-            .setContentTitle("MMS reçu")
-            .setContentText("Bulles ne gère pas encore les MMS (photos, messages de groupe).")
+            .setContentTitle("MMS non téléchargé")
+            .setContentText("Activez les données mobiles puis touchez le message pour réessayer.")
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(MMS_NOTIFICATION_ID, notification)

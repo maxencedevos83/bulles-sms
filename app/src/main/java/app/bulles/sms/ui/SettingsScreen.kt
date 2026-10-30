@@ -130,7 +130,7 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 13.dp)
             ) {
                 Text(
-                    if (importing) "Import en cours…" else "Importer les SMS déjà sur le téléphone",
+                    if (importing) "Import en cours…" else "Importer les SMS et MMS déjà sur le téléphone",
                     color = colors.accent,
                     fontSize = 17.sp,
                 )
@@ -148,6 +148,7 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
                 "• Aucun service Google, aucune statistique, aucun rapport de plantage.\n" +
                 "• Messages stockés dans une base chiffrée (SQLCipher, AES-256) dont la clé est protégée par le Keystore matériel du téléphone.\n" +
                 "• Exclu des sauvegardes Google Drive et des transferts d'appareil.\n" +
+                "• Les MMS passent par le service MMS intégré à Android, qui utilise les données mobiles à la place de Bulles.\n" +
                 "• Les SMS restent non chiffrés pendant leur transport sur le réseau de l'opérateur : c'est une limite du SMS lui-même.",
             color = colors.secondaryText,
             fontSize = 13.sp,

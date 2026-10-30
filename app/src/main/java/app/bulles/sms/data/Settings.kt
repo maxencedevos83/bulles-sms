@@ -17,4 +17,9 @@ class Settings(context: Context) {
     var blockScreenshots: Boolean
         get() = prefs.getBoolean("block_screenshots", true)
         set(value) = prefs.edit().putBoolean("block_screenshots", value).apply()
+
+    /** Import complet (SMS + MMS) déjà effectué une fois. */
+    var importDone: Boolean
+        get() = prefs.getBoolean("import_done_v2", false)
+        set(value) = prefs.edit().putBoolean("import_done_v2", value).apply()
 }

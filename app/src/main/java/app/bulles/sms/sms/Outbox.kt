@@ -1,0 +1,38 @@
+package app.bulles.sms.sms
+
+import android.content.Context
+import android.net.Uri
+import app.bulles.sms.BullesApp
+import app.bulles.sms.data.Message
+import app.bulles.sms.data.NewAttachment
+import app.bulles.sms.data.Phone
+import app.bulles.sms.mms.Images
+import app.bulles.sms.mms.MmsSender
+
+/** Choisit SMS ou MMS : MMS dès qu'il y a une photo ou plusieurs destinataires. */
+object Outbox {
+    fun send(context: Context, addresses: String, body: String, images: List<NewAttachment> = emptyList()) {
+        if (images.isEmpty() && !Phone.isGroup(addresses)) {
+            SmsSender.send(context, addresses, body)
+        } else {
+            MmsSender.send(context, addresses, body, images)
+        }
+    }
+
+    fun retry(context: Context, message: Message) {
+        val repo = BullesApp.repo(context)
+        val images = message.attachments.mapNotNull { a -> repo.attachmentData(a.id)?.let { NewAttachment(a.mime, it) } }
+        repo.deleteMessage(message.id)
+        send(context, message.address, message.body, images)
+    }
+
+    /** Lit et compresse les photos choisies pour qu'elles tiennent ensemble dans un MMS. */
+    fun prepareImages(context: Context, uris: List<Uri>): List<NewAttachment> {
+        if (uris.isEmpty()) return emptyList()
+        val budget = (MmsSender.maxMessageSize(context) * 0.85).toInt() - 4 * 1024
+        val perImage = budget / uris.size
+        return uris.mapNotNull { uri ->
+            Images.read(context, uri)?.let { Images.compress(it, perImage) }?.let { NewAttachment("image/jpeg", it) }
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package app.bulles.sms.data
 
+data class Attachment(val id: Long, val mime: String)
+
 data class Message(
     val id: Long,
     val address: String,
@@ -8,6 +10,9 @@ data class Message(
     val outgoing: Boolean,
     val status: Int,
     val read: Boolean,
+    val kind: Int = Kind.SMS,
+    val sender: String? = null,
+    val attachments: List<Attachment> = emptyList(),
 )
 
 data class Conversation(
@@ -17,6 +22,7 @@ data class Conversation(
     val lastDate: Long,
     val lastOutgoing: Boolean,
     val unread: Int,
+    val lastHasImage: Boolean = false,
 )
 
 object Status {
@@ -27,12 +33,41 @@ object Status {
     const val FAILED = 4
 }
 
+object Kind {
+    const val SMS = 0
+    const val MMS = 1
+
+    /** MMS annoncé par l'opérateur mais pas encore téléchargé. */
+    const val MMS_PENDING = 2
+}
+
+/** Pièce jointe prête à être enregistrée ou envoyée. */
+class NewAttachment(val mime: String, val data: ByteArray)
+
 object Phone {
+    /** Plusieurs destinataires sont stockés dans une seule chaîne, séparés par des virgules. */
+    fun split(addresses: String): List<String> =
+        addresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun join(addresses: Collection<String>): String {
+        val seen = HashSet<String>()
+        return addresses.filter { seen.add(singleKey(it)) }.joinToString(",")
+    }
+
+    fun isGroup(addresses: String) = split(addresses).size > 1
+
     /**
      * Clé de regroupement des conversations : "+33 6 12 34 56 78" et "0612345678"
-     * aboutissent à la même conversation (9 derniers chiffres).
+     * aboutissent à la même conversation (9 derniers chiffres). Pour un groupe,
+     * les clés des participants sont triées et jointes.
      */
-    fun key(address: String): String {
+    fun key(addresses: String): String {
+        val parts = split(addresses)
+        if (parts.size <= 1) return singleKey(addresses)
+        return parts.map(::singleKey).distinct().sorted().joinToString(",")
+    }
+
+    fun singleKey(address: String): String {
         val digits = address.filter { it.isDigit() }
         return if (digits.length >= 9 && address.none { it.isLetter() }) {
             digits.takeLast(9)

@@ -1,14 +1,32 @@
 package app.bulles.sms.data
 
 import android.content.Context
+import android.net.Uri
 import android.provider.Telephony
+import app.bulles.sms.mms.Images
+import app.bulles.sms.mms.SelfNumbers
 
 /**
- * Copie les SMS déjà présents dans le stockage système d'Android vers la base chiffrée.
- * Les doublons sont ignorés, l'import peut donc être relancé sans risque.
+ * Copie tous les messages déjà présents dans le stockage système d'Android (SMS et MMS,
+ * photos comprises) vers la base chiffrée. Les doublons sont ignorés, l'import peut donc
+ * être relancé sans risque.
  */
 object SystemImport {
+    private const val MAX_STORED_IMAGE = 1024 * 1024
+
+    // Types d'adresses MMS (PduHeaders).
+    private const val ADDR_FROM = 137
+    private const val ADDR_TO = 151
+    private const val ADDR_CC = 130
+    private const val ADDR_BCC = 129
+    private const val INSERT_ADDRESS_TOKEN = "insert-address-token"
+
     fun run(context: Context, repo: MessageRepository): Int {
+        val mms = runCatching { importMms(context, repo) }.getOrDefault(0)
+        return importSms(context, repo) + mms
+    }
+
+    private fun importSms(context: Context, repo: MessageRepository): Int {
         val projection = arrayOf(
             Telephony.Sms.ADDRESS,
             Telephony.Sms.BODY,
@@ -44,5 +62,112 @@ object SystemImport {
             }
         }
         return count
+    }
+
+    private class MmsRow(val id: Long, val date: Long, val outgoing: Boolean, val read: Boolean, val subject: String?)
+
+    private fun importMms(context: Context, repo: MessageRepository): Int {
+        val rows = ArrayList<MmsRow>()
+        context.contentResolver.query(
+            Telephony.Mms.CONTENT_URI,
+            arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ, Telephony.Mms.SUBJECT),
+            null, null, "${Telephony.Mms.DATE} ASC"
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val outgoing = when (c.getInt(2)) {
+                    Telephony.Mms.MESSAGE_BOX_INBOX -> false
+                    Telephony.Mms.MESSAGE_BOX_SENT -> true
+                    else -> continue
+                }
+                rows += MmsRow(c.getLong(0), c.getLong(1) * 1000, outgoing, c.getInt(3) == 1, c.getString(4))
+            }
+        } ?: return 0
+
+        // Les MMS envoyés nous apprennent notre propre numéro (champ « De »).
+        val addresses = rows.associate { it.id to addresses(context, it.id) }
+        for (row in rows) {
+            if (row.outgoing) addresses[row.id]?.firstOrNull { it.second == ADDR_FROM }?.first
+                ?.takeIf { it != INSERT_ADDRESS_TOKEN }?.let(SelfNumbers::learn)
+        }
+
+        var count = 0
+        for (row in rows) {
+            val addr = addresses[row.id].orEmpty().filter { it.first != INSERT_ADDRESS_TOKEN }
+            val from = addr.firstOrNull { it.second == ADDR_FROM }?.first
+            val recipients = addr.filter { it.second == ADDR_TO || it.second == ADDR_CC || it.second == ADDR_BCC }.map { it.first }
+            val participants = if (row.outgoing) {
+                recipients
+            } else {
+                SelfNumbers.participants(
+                    context, from,
+                    addr.filter { it.second == ADDR_TO }.map { it.first },
+                    addr.filter { it.second == ADDR_CC }.map { it.first },
+                )
+            }
+            val address = Phone.join(participants)
+            if (address.isEmpty()) continue
+
+            val (text, images) = parts(context, row.id)
+            val body = listOfNotNull(row.subject?.takeIf { it.isNotBlank() && !text.contains(it) }, text.ifBlank { null })
+                .joinToString("\n")
+            if (body.isEmpty() && images.isEmpty()) continue
+
+            val id = repo.insert(
+                address = address,
+                body = body,
+                date = row.date,
+                outgoing = row.outgoing,
+                status = if (row.outgoing) Status.SENT else Status.RECEIVED,
+                read = row.outgoing || row.read,
+                notify = false,
+                kind = Kind.MMS,
+                sender = if (row.outgoing) null else from,
+                attachments = images,
+            )
+            if (id != -1L) count++
+        }
+        return count
+    }
+
+    private fun addresses(context: Context, mmsId: Long): List<Pair<String, Int>> =
+        context.contentResolver.query(
+            Uri.parse("content://mms/$mmsId/addr"),
+            arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE),
+            null, null, null
+        )?.use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val a = c.getString(0) ?: continue
+                    add(a to c.getInt(1))
+                }
+            }
+        }.orEmpty()
+
+    private fun parts(context: Context, mmsId: Long): Pair<String, List<NewAttachment>> {
+        val text = StringBuilder()
+        val images = ArrayList<NewAttachment>()
+        context.contentResolver.query(
+            Uri.parse("content://mms/part"),
+            arrayOf(Telephony.Mms.Part._ID, Telephony.Mms.Part.CONTENT_TYPE, Telephony.Mms.Part.TEXT),
+            "${Telephony.Mms.Part.MSG_ID} = ?", arrayOf(mmsId.toString()), null
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val partId = c.getLong(0)
+                val type = c.getString(1)?.lowercase() ?: continue
+                when {
+                    type == "text/plain" -> {
+                        val t = c.getString(2) ?: continue
+                        if (text.isNotEmpty()) text.append('\n')
+                        text.append(t)
+                    }
+                    type.startsWith("image/") -> {
+                        val raw = Images.read(context, Uri.parse("content://mms/part/$partId")) ?: continue
+                        val data = if (raw.size <= MAX_STORED_IMAGE) raw else Images.compress(raw, MAX_STORED_IMAGE)
+                        if (data != null) images += NewAttachment(type, data)
+                    }
+                }
+            }
+        }
+        return text.toString() to images
     }
 }
