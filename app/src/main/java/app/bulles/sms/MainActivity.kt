@@ -81,6 +81,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         resumeTick++
+        requestPermissionsIfNeeded()
         importOnce()
     }
 
@@ -182,7 +183,15 @@ class MainActivity : FragmentActivity() {
     private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         resumeTick++
         if (!isDefaultSmsApp()) roleFailed = true
-        if (isDefaultSmsApp()) {
+        requestPermissionsIfNeeded()
+    }
+
+    private var permissionsAsked = false
+
+    /** Une fois Bulles app SMS par défaut (bouton ou réglages Android), on demande les accès restants. */
+    private fun requestPermissionsIfNeeded() {
+        if (permissionsAsked || !isDefaultSmsApp()) return
+        run {
             val wanted = buildList {
                 add(Manifest.permission.READ_SMS)
                 add(Manifest.permission.SEND_SMS)
@@ -193,7 +202,11 @@ class MainActivity : FragmentActivity() {
                 add(Manifest.permission.READ_PHONE_NUMBERS)
                 if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
             }
-            permissionRequest.launch(wanted.toTypedArray())
+            val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+            if (missing.isNotEmpty()) {
+                permissionsAsked = true
+                permissionRequest.launch(missing.toTypedArray())
+            }
         }
     }
 

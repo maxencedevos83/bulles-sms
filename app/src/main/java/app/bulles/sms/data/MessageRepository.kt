@@ -15,7 +15,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
     /** Incrémenté à chaque modification : l'interface recharge ses données. */
     val changes: StateFlow<Long> = _changes.asStateFlow()
 
-    private fun notifyChanged() = _changes.update { it + 1 }
+    fun notifyChanged() = _changes.update { it + 1 }
 
     @Synchronized
     fun insert(

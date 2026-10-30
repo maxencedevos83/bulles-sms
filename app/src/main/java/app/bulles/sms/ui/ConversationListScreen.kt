@@ -53,6 +53,7 @@ import app.bulles.sms.BullesApp
 import app.bulles.sms.data.Contacts
 import app.bulles.sms.data.Conversation
 import app.bulles.sms.data.Phone
+import app.bulles.sms.data.SystemImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -68,6 +69,7 @@ fun ConversationListScreen(
     val repo = remember { BullesApp.repo(context) }
     val colors = Bulles.colors
     val version by repo.changes.collectAsState()
+    val importing by SystemImport.running.collectAsState()
     val rows by produceState(initialValue = emptyList<ConversationRow>(), version) {
         value = withContext(Dispatchers.IO) {
             repo.conversations().map { c ->
@@ -121,12 +123,24 @@ fun ConversationListScreen(
                     modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
                 )
                 SearchField(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                if (importing) {
+                    Text(
+                        "Récupération des messages du téléphone… Cela peut prendre une minute.",
+                        color = colors.secondaryText,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
                 Spacer(Modifier.height(6.dp))
             }
             if (filtered.isEmpty()) {
                 item {
                     Text(
-                        if (query.isBlank()) "Aucune conversation" else "Aucun résultat",
+                        when {
+                            importing -> ""
+                            query.isBlank() -> "Aucune conversation"
+                            else -> "Aucun résultat"
+                        },
                         color = colors.secondaryText,
                         fontSize = 17.sp,
                         modifier = Modifier

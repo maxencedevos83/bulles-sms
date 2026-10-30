@@ -21,9 +21,19 @@ object SystemImport {
     private const val ADDR_BCC = 129
     private const val INSERT_ADDRESS_TOKEN = "insert-address-token"
 
+    /** Vrai pendant un import : l'interface affiche un bandeau. */
+    val running = kotlinx.coroutines.flow.MutableStateFlow(false)
+
     fun run(context: Context, repo: MessageRepository): Int {
-        val mms = runCatching { importMms(context, repo) }.getOrDefault(0)
-        return importSms(context, repo) + mms
+        running.value = true
+        try {
+            val sms = importSms(context, repo)
+            val mms = runCatching { importMms(context, repo) }.getOrDefault(0)
+            return sms + mms
+        } finally {
+            running.value = false
+            repo.notifyChanged()
+        }
     }
 
     private fun importSms(context: Context, repo: MessageRepository): Int {
