@@ -14,6 +14,7 @@ class BullesApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         System.loadLibrary("sqlcipher")
         repository = MessageRepository(SecureDatabase.open(this))
         Notifications.createChannel(this)

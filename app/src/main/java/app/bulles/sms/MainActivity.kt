@@ -66,6 +66,25 @@ class MainActivity : FragmentActivity() {
             BullesTheme {
                 // Lu à chaque retour dans l'app : l'utilisateur a pu changer d'app SMS par défaut.
                 val isDefault = remember(resumeTick) { isDefaultSmsApp() }
+                var crash by remember { mutableStateOf(CrashLog.read(this@MainActivity)) }
+                crash?.let { text ->
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = {},
+                        title = { androidx.compose.material3.Text("Bulles s'est fermée") },
+                        text = {
+                            androidx.compose.material3.Text(
+                                "Faites une capture de ce message pour le support :\n\n" + text.lines().take(14).joinToString("\n"),
+                                fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp),
+                            )
+                        },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = {
+                                CrashLog.clear(this@MainActivity)
+                                crash = null
+                            }) { androidx.compose.material3.Text("OK") }
+                        },
+                    )
+                }
                 when {
                     !AppLock.unlocked -> {
                         LaunchedEffect(Unit) { AppLock.unlock(this@MainActivity) }
@@ -110,7 +129,30 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun isDefaultSmsApp() = Telephony.Sms.getDefaultSmsPackage(this) == packageName
+    private fun isDefaultSmsApp(): Boolean {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val held = runCatching { getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_SMS) }.getOrDefault(false)
+            if (held) return true
+        }
+        return Telephony.Sms.getDefaultSmsPackage(this) == packageName
+    }
+
+    private var lastRoleResult: Int? = null
+
+    /** Ce qu'Android répond, affiché sur l'écran d'accueil pour comprendre un blocage. */
+    private fun diagnostics(): String = buildString {
+        append("Android ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(") · ")
+        append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
+        if (Build.VERSION.SDK_INT >= 29) {
+            val roles = getSystemService(RoleManager::class.java)
+            append("Rôle SMS disponible : ").append(if (runCatching { roles.isRoleAvailable(RoleManager.ROLE_SMS) }.getOrDefault(false)) "oui" else "non")
+            append(" · attribué à Bulles : ").append(if (runCatching { roles.isRoleHeld(RoleManager.ROLE_SMS) }.getOrDefault(false)) "oui" else "non")
+            append('\n')
+        }
+        append("App SMS actuelle : ").append(Telephony.Sms.getDefaultSmsPackage(this@MainActivity) ?: "aucune")
+        lastRoleResult?.let { append("\nRéponse à la demande : ").append(if (it == RESULT_OK) "acceptée" else "refusée ou annulée ($it)") }
+        CrashLog.read(this@MainActivity)?.let { append("\n\nDernière erreur :\n").append(it.lines().take(12).joinToString("\n")) }
+    }
 
     private fun handleIntent(intent: Intent?) {
         intent ?: return
@@ -180,7 +222,8 @@ class MainActivity : FragmentActivity() {
         importOnce()
     }
 
-    private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    private val roleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        lastRoleResult = result.resultCode
         resumeTick++
         if (!isDefaultSmsApp()) roleFailed = true
         requestPermissionsIfNeeded()
@@ -212,8 +255,10 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun DefaultAppGate() {
+        val info = remember(resumeTick, roleFailed) { diagnostics() }
         OnboardingScreen(
             showSettingsHelp = roleFailed,
+            diagnostics = info,
             onMakeDefault = {
                 val request = if (Build.VERSION.SDK_INT >= 29) {
                     val roles = getSystemService(RoleManager::class.java)

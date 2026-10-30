@@ -1,6 +1,8 @@
 package app.bulles.sms.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +29,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun OnboardingScreen(showSettingsHelp: Boolean, onMakeDefault: () -> Unit, onOpenSettings: () -> Unit) {
+fun OnboardingScreen(
+    showSettingsHelp: Boolean,
+    diagnostics: String,
+    onMakeDefault: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
     val colors = Bulles.colors
     Column(
         Modifier
@@ -35,10 +42,12 @@ fun OnboardingScreen(showSettingsHelp: Boolean, onMakeDefault: () -> Unit, onOpe
             .background(colors.background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 32.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        Spacer(Modifier.height(40.dp))
         Text("Bienvenue dans Bulles", color = colors.text, fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Spacer(Modifier.height(16.dp))
         Text(
@@ -84,6 +93,15 @@ fun OnboardingScreen(showSettingsHelp: Boolean, onMakeDefault: () -> Unit, onOpe
             color = colors.secondaryText,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(28.dp))
+        Text(
+            "Diagnostic\n$diagnostics",
+            color = colors.secondaryText,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            textAlign = TextAlign.Start,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
