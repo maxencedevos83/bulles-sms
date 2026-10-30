@@ -20,16 +20,26 @@ import app.bulles.sms.data.Settings
 import app.bulles.sms.security.AppLock
 
 object Notifications {
-    private const val CHANNEL_MESSAGES = "messages"
+    private const val CHANNEL_MESSAGES = "messages_v2"
     private const val MMS_NOTIFICATION_ID = 1
     const val EXTRA_ADDRESS = "address"
     private const val ACCENT = 0xFF0A84FF.toInt()
 
     fun createChannel(context: Context) {
+        val sound = android.net.Uri.parse("android.resource://${context.packageName}/${R.raw.bulles_receive}")
         val channel = NotificationChannel(CHANNEL_MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            setSound(
+                sound,
+                android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
         }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.deleteNotificationChannel("messages") // ancien canal, avec le son par défaut
+        manager.createNotificationChannel(channel)
     }
 
     private fun canNotify(context: Context) =
@@ -41,7 +51,10 @@ object Notifications {
     fun showIncoming(context: Context, address: String, body: String, sender: String? = null) {
         if (!canNotify(context)) return
         val key = Phone.key(address)
-        if (AppLock.isForeground && AppLock.visibleThreadKey == key) return
+        if (AppLock.isForeground && AppLock.visibleThreadKey == key) {
+            Sounds.playReceive(context)
+            return
+        }
 
         val hide = Settings(context).hideNotificationContent
         val group = Phone.isGroup(address)

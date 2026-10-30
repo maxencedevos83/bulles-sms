@@ -51,6 +51,7 @@ import app.bulles.sms.data.Status
 import app.bulles.sms.security.AppLock
 import app.bulles.sms.sms.Notifications
 import app.bulles.sms.sms.Outbox
+import app.bulles.sms.sms.Sounds
 import app.bulles.sms.mms.MmsSender
 import app.bulles.sms.data.Kind
 import app.bulles.sms.data.Reactions
@@ -240,6 +241,7 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                     val picked = images
                     draft = ""
                     images = emptyList()
+                    Sounds.playSend(context)
                     send(body, picked)
                 }
             },

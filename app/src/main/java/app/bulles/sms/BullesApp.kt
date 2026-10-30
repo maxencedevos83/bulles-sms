@@ -19,6 +19,7 @@ class BullesApp : Application() {
         repository = MessageRepository(SecureDatabase.open(this))
         Notifications.createChannel(this)
         AppLock.init(this)
+        app.bulles.sms.sms.Sounds.preload(this)
     }
 
     companion object {

@@ -27,4 +27,8 @@ class Settings(context: Context) {
     var reactionsConverted: Boolean
         get() = prefs.getBoolean("reactions_converted_v3", false)
         set(value) = prefs.edit().putBoolean("reactions_converted_v3", value).apply()
+
+    var sounds: Boolean
+        get() = prefs.getBoolean("sounds", true)
+        set(value) = prefs.edit().putBoolean("sounds", value).apply()
 }

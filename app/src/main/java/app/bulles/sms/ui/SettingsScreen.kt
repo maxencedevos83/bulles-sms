@@ -55,6 +55,7 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
     var hideContent by remember { mutableStateOf(settings.hideNotificationContent) }
     var blockScreenshots by remember { mutableStateOf(settings.blockScreenshots) }
     var importing by remember { mutableStateOf(false) }
+    var sounds by remember { mutableStateOf(settings.sounds) }
 
     Column(
         Modifier
@@ -105,6 +106,30 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
                 settings.blockScreenshots = it
                 blockScreenshots = it
                 onScreenshotSettingChanged()
+            }
+        }
+
+        Section("Sons") {
+            SwitchRow("Sons d'envoi et de réception", sounds) {
+                settings.sounds = it
+                sounds = it
+            }
+            Divider()
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "messages_v2")
+                            )
+                        }
+                    }
+                    .padding(horizontal = 16.dp, vertical = 13.dp)
+            ) {
+                Text("Changer le son des notifications", color = colors.accent, fontSize = 17.sp)
             }
         }
 

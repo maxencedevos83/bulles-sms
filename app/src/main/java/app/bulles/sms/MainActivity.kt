@@ -31,6 +31,7 @@ import app.bulles.sms.security.AppLock
 import app.bulles.sms.sms.Notifications
 import app.bulles.sms.sms.Recipients
 import app.bulles.sms.sms.Outbox
+import app.bulles.sms.sms.Sounds
 import app.bulles.sms.ui.BullesTheme
 import app.bulles.sms.ui.ConversationListScreen
 import app.bulles.sms.ui.ConversationScreen
@@ -210,6 +211,7 @@ class MainActivity : FragmentActivity() {
                 initialDraft = screen.draft,
                 onCancel = ::pop,
                 onSend = { address, body, images ->
+                    Sounds.playSend(this)
                     lifecycleScope.launch(Dispatchers.IO) {
                         Outbox.send(applicationContext, address, body, Outbox.prepareImages(applicationContext, images))
                     }
