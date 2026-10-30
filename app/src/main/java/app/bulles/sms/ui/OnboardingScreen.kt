@@ -61,7 +61,7 @@ fun OnboardingScreen(showSettingsHelp: Boolean, onMakeDefault: () -> Unit, onOpe
         if (showSettingsHelp) {
             Spacer(Modifier.height(20.dp))
             Text(
-                "Android n'a pas affiché le choix ? Choisissez Bulles vous-même : Réglages › Applications par défaut › Application SMS.",
+                "Android n'a pas affiché le choix ? Depuis Android 15, une app installée depuis un fichier APK doit d'abord être autorisée : dans la fiche de Bulles, touchez ⋮ en haut à droite puis « Autoriser les paramètres restreints », et réessayez.",
                 color = colors.text,
                 fontSize = 15.sp,
                 textAlign = TextAlign.Center,
@@ -75,7 +75,7 @@ fun OnboardingScreen(showSettingsHelp: Boolean, onMakeDefault: () -> Unit, onOpe
                     .fillMaxWidth()
                     .height(48.dp),
             ) {
-                Text("Ouvrir les réglages", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Ouvrir la fiche de Bulles", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.height(12.dp))

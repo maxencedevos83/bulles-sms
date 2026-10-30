@@ -220,11 +220,11 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    /** Réglages Android › Applications par défaut › Application SMS. */
+    /** Fiche de l'app dans les réglages (pour « Autoriser les paramètres restreints »). */
     private fun openDefaultAppsSettings() {
         val intents = listOf(
-            Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
             Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)),
+            Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
             Intent(android.provider.Settings.ACTION_SETTINGS),
         )
         for (intent in intents) {
