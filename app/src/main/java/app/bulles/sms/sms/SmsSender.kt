@@ -1,0 +1,66 @@
+package app.bulles.sms.sms
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.telephony.SmsManager
+import app.bulles.sms.BullesApp
+import app.bulles.sms.data.Status
+
+object SmsSender {
+    const val ACTION_SENT = "app.bulles.sms.SENT"
+    const val ACTION_DELIVERED = "app.bulles.sms.DELIVERED"
+    const val EXTRA_MESSAGE_ID = "message_id"
+
+    /** Enregistre le message (chiffré) puis l'envoie. À appeler hors du thread principal. */
+    fun send(context: Context, address: String, body: String) {
+        val repo = BullesApp.repo(context)
+        val id = repo.insert(
+            address = address,
+            body = body,
+            date = System.currentTimeMillis(),
+            outgoing = true,
+            status = Status.PENDING,
+            read = true,
+        )
+        if (id == -1L) return
+
+        try {
+            val manager = smsManager(context)
+            val parts = manager.divideMessage(body)
+            val sent = ArrayList<PendingIntent>()
+            val delivered = ArrayList<PendingIntent?>()
+            for (i in parts.indices) {
+                sent += statusIntent(context, ACTION_SENT, id, i)
+                delivered += if (i == parts.lastIndex) statusIntent(context, ACTION_DELIVERED, id, i) else null
+            }
+            if (parts.size > 1) {
+                manager.sendMultipartTextMessage(address, null, parts, sent, delivered)
+            } else {
+                manager.sendTextMessage(address, null, body, sent[0], delivered[0])
+            }
+        } catch (e: Exception) {
+            repo.updateStatus(id, Status.FAILED)
+        }
+    }
+
+    private fun smsManager(context: Context): SmsManager =
+        if (Build.VERSION.SDK_INT >= 31) {
+            context.getSystemService(SmsManager::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+
+    private fun statusIntent(context: Context, action: String, id: Long, part: Int): PendingIntent {
+        val intent = Intent(context, SmsStatusReceiver::class.java)
+            .setAction(action)
+            .putExtra(EXTRA_MESSAGE_ID, id)
+        val requestCode = (id * 16 + part).toInt()
+        return PendingIntent.getBroadcast(
+            context, requestCode, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+}

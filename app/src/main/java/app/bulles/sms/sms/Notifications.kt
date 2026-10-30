@@ -1,0 +1,95 @@
+package app.bulles.sms.sms
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import app.bulles.sms.MainActivity
+import app.bulles.sms.R
+import app.bulles.sms.data.Contacts
+import app.bulles.sms.data.Phone
+import app.bulles.sms.data.Settings
+import app.bulles.sms.security.AppLock
+
+object Notifications {
+    private const val CHANNEL_MESSAGES = "messages"
+    private const val MMS_NOTIFICATION_ID = 1
+    const val EXTRA_ADDRESS = "address"
+    private const val ACCENT = 0xFF0A84FF.toInt()
+
+    fun createChannel(context: Context) {
+        val channel = NotificationChannel(CHANNEL_MESSAGES, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+        }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun canNotify(context: Context) =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    fun showIncoming(context: Context, address: String, body: String) {
+        if (!canNotify(context)) return
+        val key = Phone.key(address)
+        if (AppLock.isForeground && AppLock.visibleThreadKey == key) return
+
+        val hide = Settings(context).hideNotificationContent
+        val title = if (hide) "Nouveau message" else Contacts.name(context, address) ?: address
+        val text = if (hide) "Ouvrez Bulles pour le lire" else body
+
+        val open = PendingIntent.getActivity(
+            context,
+            key.hashCode(),
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_ADDRESS, address)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(ACCENT)
+            .setContentTitle("Nouveau message")
+            .build()
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(ACCENT)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showMmsUnsupported(context: Context) {
+        if (!canNotify(context)) return
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(ACCENT)
+            .setContentTitle("MMS reçu")
+            .setContentText("Bulles ne gère pas encore les MMS (photos, messages de groupe).")
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(MMS_NOTIFICATION_ID, notification)
+    }
+
+    fun cancel(context: Context, threadKey: String) {
+        NotificationManagerCompat.from(context).cancel(threadKey.hashCode())
+    }
+}

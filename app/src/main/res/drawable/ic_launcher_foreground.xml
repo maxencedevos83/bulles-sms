@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deux bulles qui se chevauchent : dessin original. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#B3FFFFFF"
+        android:pathData="M60,34c9.9,0 18,6.5 18,14.5c0,4.2 -2.2,8 -5.8,10.6l1.3,5.4l-5.6,-3c-2.4,0.9 -5.1,1.5 -7.9,1.5c-0.3,0 -0.6,0 -0.9,0c1.2,-2.2 1.9,-4.6 1.9,-7.2c0,-8.8 -7.6,-16.1 -17.7,-17.7C46.6,35.3 53,34 60,34z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M46,41c10.5,0 19,7 19,15.5S56.5,72 46,72c-2.6,0 -5.1,-0.4 -7.4,-1.2l-7.8,3.9l1.8,-6.7C28.9,65.2 27,61 27,56.5C27,48 35.5,41 46,41z" />
+</vector>
