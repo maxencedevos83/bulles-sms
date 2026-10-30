@@ -107,6 +107,12 @@ class MainActivity : FragmentActivity() {
     /** Au premier lancement (ou après la mise à jour MMS), on recopie tous les messages du téléphone. */
     private fun importOnce() {
         val settings = Settings(this)
+        if (settings.importDone && !settings.reactionsConverted) {
+            settings.reactionsConverted = true
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { BullesApp.repo(applicationContext).convertReactionTexts() }
+            }
+        }
         if (settings.importDone || !isDefaultSmsApp()) return
         if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return
         settings.importDone = true

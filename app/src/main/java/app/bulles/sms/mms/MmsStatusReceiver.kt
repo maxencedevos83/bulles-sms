@@ -7,6 +7,8 @@ import android.content.Intent
 import app.bulles.sms.BullesApp
 import app.bulles.sms.data.Kind
 import app.bulles.sms.data.NewAttachment
+import app.bulles.sms.data.Phone
+import app.bulles.sms.data.Reactions
 import app.bulles.sms.data.Status
 import app.bulles.sms.sms.Notifications
 import kotlin.concurrent.thread
@@ -51,10 +53,17 @@ class MmsStatusReceiver : BroadcastReceiver() {
 
         val participants = SelfNumbers.participants(context, pdu.from, pdu.to, pdu.cc)
         val content = MmsContent.from(pdu.parts, pdu.subject)
-        val address = app.bulles.sms.data.Phone.join(participants)
+        val address = Phone.join(participants)
         if (address.isEmpty()) return false
 
         repo.deleteMessage(pendingId)
+        val reaction = if (content.images.isEmpty()) Reactions.parse(content.text) else null
+        val target = reaction?.let { repo.applyReaction(Phone.key(address), pdu.from ?: address, it) }
+        if (reaction != null && target != null) {
+            (pdu.transactionId ?: transactionId)?.let { MmsSender.sendNotifyResponse(context, it) }
+            if (!reaction.removed) Notifications.showReaction(context, address, reaction.emoji, target, sender = pdu.from)
+            return true
+        }
         repo.insert(
             address = address,
             body = content.text,

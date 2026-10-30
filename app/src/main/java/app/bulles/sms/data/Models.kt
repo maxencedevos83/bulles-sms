@@ -13,7 +13,11 @@ data class Message(
     val kind: Int = Kind.SMS,
     val sender: String? = null,
     val attachments: List<Attachment> = emptyList(),
+    val reactions: List<Reaction> = emptyList(),
 )
+
+/** [mine] : réaction posée par moi. */
+data class Reaction(val emoji: String, val mine: Boolean)
 
 data class Conversation(
     val key: String,

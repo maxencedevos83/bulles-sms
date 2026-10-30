@@ -14,16 +14,22 @@ object SmsSender {
     const val EXTRA_MESSAGE_ID = "message_id"
 
     /** Enregistre le message (chiffré) puis l'envoie. À appeler hors du thread principal. */
-    fun send(context: Context, address: String, body: String) {
+    /** [store] = false pour un envoi technique (réaction) qui n'apparaît pas comme une bulle. */
+    fun send(context: Context, address: String, body: String, store: Boolean = true) {
         val repo = BullesApp.repo(context)
-        val id = repo.insert(
-            address = address,
-            body = body,
-            date = System.currentTimeMillis(),
-            outgoing = true,
-            status = Status.PENDING,
-            read = true,
-        )
+        val id = if (store) {
+            repo.insert(
+                address = address,
+                body = body,
+                date = System.currentTimeMillis(),
+                outgoing = true,
+                status = Status.PENDING,
+                read = true,
+            )
+        } else {
+            // Identifiant négatif : les accusés d'envoi seront ignorés.
+            -(System.currentTimeMillis() % 1_000_000_000L) - 2
+        }
         if (id == -1L) return
 
         try {

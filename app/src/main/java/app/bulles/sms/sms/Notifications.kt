@@ -86,6 +86,36 @@ object Notifications {
     }
 
     @SuppressLint("MissingPermission")
+    fun showReaction(context: Context, address: String, emoji: String, target: String, sender: String? = null) {
+        if (!canNotify(context)) return
+        val key = Phone.key(address)
+        if (AppLock.isForeground && AppLock.visibleThreadKey == key) return
+        val hide = Settings(context).hideNotificationContent
+        val who = Contacts.name(context, sender ?: address) ?: (sender ?: address)
+        val quoted = if (target.length > 40) target.take(40) + "…" else target
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(ACCENT)
+            .setContentTitle(if (hide) "Nouvelle réaction" else who)
+            .setContentText(if (hide) "Ouvrez Bulles pour la voir" else "A réagi $emoji à « $quoted »")
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    key.hashCode(),
+                    Intent(context, MainActivity::class.java)
+                        .putExtra(EXTRA_ADDRESS, address)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+    }
+
+    @SuppressLint("MissingPermission")
     fun showMmsDownloadFailed(context: Context) {
         if (!canNotify(context)) return
         val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)

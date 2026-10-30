@@ -111,7 +111,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         db.query(
             """
             SELECT m.id, m.address, m.body, m.date, m.outgoing, m.status, m.read, m.kind, m.sender,
-                   (SELECT group_concat(a.id || ':' || a.mime, '|') FROM attachments a WHERE a.message_id = m.id)
+                   (SELECT group_concat(a.id || ':' || a.mime, '|') FROM attachments a WHERE a.message_id = m.id),
+                   (SELECT group_concat((CASE WHEN r.sender = '' THEN '1' ELSE '0' END) || r.emoji, '|') FROM reactions r WHERE r.message_id = m.id)
             FROM messages m WHERE m.thread_key = ? ORDER BY m.date ASC, m.id ASC
             """.trimIndent(),
             arrayOf(threadKey)
@@ -134,6 +135,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             kind = c.getInt(7),
                             sender = c.getString(8),
                             attachments = attachments,
+                            reactions = c.getString(10).orEmpty().split('|').filter { it.length > 1 }
+                                .map { Reaction(it.substring(1), it[0] == '1') },
                         )
                     )
                 }
@@ -172,8 +175,87 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         notifyChanged()
     }
 
+    /**
+     * Trouve le message visé par une réaction reçue dans [threadKey] (le plus récent dont le
+     * texte correspond, ou la dernière photo), puis enregistre ou retire la réaction.
+     * Renvoie le texte du message visé, ou null si rien ne correspond.
+     */
+    @Synchronized
+    fun applyReaction(
+        threadKey: String,
+        sender: String,
+        parsed: Reactions.Parsed,
+        mine: Boolean = false,
+        excludeId: Long = -1L,
+    ): String? {
+        val candidates = db.query(
+            """
+            SELECT m.id, m.body, EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id)
+            FROM messages m WHERE m.thread_key = ? AND m.kind != ? AND m.id != ? ORDER BY m.date DESC, m.id DESC LIMIT 300
+            """.trimIndent(),
+            arrayOf(threadKey, Kind.MMS_PENDING, excludeId)
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(Triple(c.getLong(0), c.getString(1), c.getInt(2) == 1)) }
+        }
+        val target = candidates.firstOrNull { (_, body, hasImage) ->
+            if (parsed.targetIsImage) hasImage else parsed.target != null && Reactions.matches(body, parsed.target)
+        } ?: return null
+        val who = if (mine) "" else sender
+        db.delete("reactions", "message_id = ? AND sender = ?", arrayOf(target.first, who))
+        if (!parsed.removed) {
+            db.insert("reactions", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                put("message_id", target.first)
+                put("sender", who)
+                put("emoji", parsed.emoji)
+            })
+        }
+        notifyChanged()
+        return target.second.ifBlank { "une photo" }
+    }
+
+    /** Transforme les anciens messages « A aimé « … » » déjà importés en réactions. */
+    fun convertReactionTexts(): Int {
+        val rows = db.query(
+            "SELECT id, thread_key, address, sender, outgoing, body FROM messages WHERE kind != ? ORDER BY date ASC",
+            arrayOf(Kind.MMS_PENDING)
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val body = c.getString(5)
+                    if (body.length < 400 && (body.contains('«') || body.contains('“') || body.contains('"') || body.contains(" image") || body.contains(" photo"))) {
+                        add(listOf(c.getLong(0), c.getString(1), c.getString(3) ?: c.getString(2), c.getInt(4) == 1, body))
+                    }
+                }
+            }
+        }
+        var count = 0
+        for (r in rows) {
+            val parsed = Reactions.parse(r[4] as String) ?: continue
+            val id = r[0] as Long
+            if (applyReaction(r[1] as String, r[2] as String, parsed, mine = r[3] as Boolean, excludeId = id) != null) {
+                deleteMessage(id)
+                count++
+            }
+        }
+        return count
+    }
+
+    @Synchronized
+    fun setMyReaction(messageId: Long, emoji: String?) {
+        db.delete("reactions", "message_id = ? AND sender = ''", arrayOf(messageId))
+        if (emoji != null) {
+            db.insert("reactions", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+                put("message_id", messageId)
+                put("sender", "")
+                put("emoji", emoji)
+            })
+        }
+        notifyChanged()
+    }
+
     @Synchronized
     fun deleteMessage(id: Long) {
+        db.delete("reactions", "message_id = ?", arrayOf(id))
         db.delete("attachments", "message_id = ?", arrayOf(id))
         db.delete("messages", "id = ?", arrayOf(id))
         notifyChanged()
@@ -181,6 +263,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
 
     @Synchronized
     fun deleteConversation(threadKey: String) {
+        db.delete("reactions", "message_id IN (SELECT id FROM messages WHERE thread_key = ?)", arrayOf(threadKey))
         db.delete("attachments", "message_id IN (SELECT id FROM messages WHERE thread_key = ?)", arrayOf(threadKey))
         db.delete("messages", "thread_key = ?", arrayOf(threadKey))
         notifyChanged()

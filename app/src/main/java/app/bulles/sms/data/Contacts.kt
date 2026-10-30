@@ -34,6 +34,29 @@ object Contacts {
         null
     }
 
+    /** Fiche du contact correspondant au numéro, ou écran « Nouveau contact » prérempli. */
+    fun openIntent(context: Context, address: String): android.content.Intent {
+        val uri = if (hasPermission(context)) try {
+            val lookup = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address))
+            context.contentResolver.query(
+                lookup,
+                arrayOf(ContactsContract.PhoneLookup._ID, ContactsContract.PhoneLookup.LOOKUP_KEY),
+                null, null, null
+            )?.use { c ->
+                if (c.moveToFirst()) ContactsContract.Contacts.getLookupUri(c.getLong(0), c.getString(1)) else null
+            }
+        } catch (e: Exception) {
+            null
+        } else null
+        return if (uri != null) {
+            android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+        } else {
+            android.content.Intent(ContactsContract.Intents.Insert.ACTION)
+                .setType(ContactsContract.RawContacts.CONTENT_TYPE)
+                .putExtra(ContactsContract.Intents.Insert.PHONE, address)
+        }
+    }
+
     fun search(context: Context, query: String, limit: Int = 20): List<ContactMatch> {
         if (query.isBlank() || !hasPermission(context)) return emptyList()
         return try {

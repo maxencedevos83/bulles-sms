@@ -6,6 +6,7 @@ import app.bulles.sms.BullesApp
 import app.bulles.sms.data.Message
 import app.bulles.sms.data.NewAttachment
 import app.bulles.sms.data.Phone
+import app.bulles.sms.data.Reactions
 import app.bulles.sms.mms.Images
 import app.bulles.sms.mms.MmsSender
 
@@ -17,6 +18,15 @@ object Outbox {
         } else {
             MmsSender.send(context, addresses, body, images)
         }
+    }
+
+    /** Ma réaction : affichée tout de suite, et envoyée par SMS sous forme de texte lisible. */
+    fun react(context: Context, message: Message, emoji: String?) {
+        val repo = BullesApp.repo(context)
+        repo.setMyReaction(message.id, emoji)
+        if (emoji == null || Phone.isGroup(message.address)) return
+        val text = Reactions.outgoingText(emoji, message.body, message.attachments.isNotEmpty())
+        SmsSender.send(context, message.address, text, store = false)
     }
 
     fun retry(context: Context, message: Message) {

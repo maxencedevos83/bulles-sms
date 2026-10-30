@@ -58,6 +58,10 @@ object SystemImport {
                         Telephony.Sms.MESSAGE_TYPE_SENT -> true
                         else -> continue
                     }
+                    val reaction = Reactions.parse(body)
+                    if (reaction != null && repo.applyReaction(Phone.key(address), address, reaction, mine = outgoing) != null) {
+                        continue
+                    }
                     val id = repo.insert(
                         address = address,
                         body = body,

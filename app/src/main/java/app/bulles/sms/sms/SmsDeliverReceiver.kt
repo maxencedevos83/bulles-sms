@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import app.bulles.sms.BullesApp
+import app.bulles.sms.data.Phone
+import app.bulles.sms.data.Reactions
 import app.bulles.sms.data.Status
 import kotlin.concurrent.thread
 
@@ -24,7 +26,15 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             try {
-                BullesApp.repo(context).insert(
+                val repo = BullesApp.repo(context)
+                // Réaction (« A aimé « … » ») : on l'affiche sur la bulle au lieu d'un nouveau message.
+                val reaction = Reactions.parse(body)
+                val target = reaction?.let { repo.applyReaction(Phone.key(address), address, it) }
+                if (reaction != null && target != null) {
+                    if (!reaction.removed) Notifications.showReaction(context, address, reaction.emoji, target)
+                    return@thread
+                }
+                repo.insert(
                     address = address,
                     body = body,
                     date = System.currentTimeMillis(),

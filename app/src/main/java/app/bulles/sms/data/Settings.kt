@@ -22,4 +22,9 @@ class Settings(context: Context) {
     var importDone: Boolean
         get() = prefs.getBoolean("import_done_v2", false)
         set(value) = prefs.edit().putBoolean("import_done_v2", value).apply()
+
+    /** Anciens textes de réaction déjà convertis en emojis. */
+    var reactionsConverted: Boolean
+        get() = prefs.getBoolean("reactions_converted_v3", false)
+        set(value) = prefs.edit().putBoolean("reactions_converted_v3", value).apply()
 }

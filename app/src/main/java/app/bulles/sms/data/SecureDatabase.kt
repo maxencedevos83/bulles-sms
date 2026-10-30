@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 /** Base SQLCipher (AES-256) : les messages ne sont jamais stockés en clair sur le disque. */
 object SecureDatabase {
     private const val NAME = "bulles.db"
-    private const val VERSION = 2
+    private const val VERSION = 3
 
     fun open(context: Context): SupportSQLiteDatabase {
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -34,10 +34,12 @@ object SecureDatabase {
                         "CREATE UNIQUE INDEX idx_messages_dedup ON messages(thread_key, date, outgoing, body)"
                     )
                     upgradeToV2(db)
+                    upgradeToV3(db)
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
                     if (oldVersion < 2) upgradeToV2(db)
+                    if (oldVersion < 3) upgradeToV3(db)
                 }
             })
             .build()
@@ -61,5 +63,20 @@ object SecureDatabase {
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_attachments_message ON attachments(message_id)")
+    }
+
+    /** Réactions (❤️ 👍 …) posées sur un message, une par personne. "" = moi. */
+    private fun upgradeToV3(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE reactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message_id INTEGER NOT NULL,
+                sender TEXT NOT NULL,
+                emoji TEXT NOT NULL,
+                UNIQUE(message_id, sender)
+            )
+            """.trimIndent()
+        )
     }
 }

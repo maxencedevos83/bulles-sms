@@ -53,6 +53,10 @@ import app.bulles.sms.sms.Notifications
 import app.bulles.sms.sms.Outbox
 import app.bulles.sms.mms.MmsSender
 import app.bulles.sms.data.Kind
+import app.bulles.sms.data.Reactions
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.ui.layout.ContentScale
@@ -147,7 +151,44 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             .fillMaxSize()
             .background(colors.background)
     ) {
-        ConversationHeader(name = name, address = address, group = group, onBack = onBack)
+        var participantsDialog by remember { mutableStateOf(false) }
+        fun openContact(number: String) {
+            runCatching { context.startActivity(Contacts.openIntent(context, number)) }
+        }
+        ConversationHeader(
+            name = name,
+            address = address,
+            group = group,
+            onBack = onBack,
+            onOpenContact = { if (group) participantsDialog = true else openContact(address) },
+        )
+        if (participantsDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { participantsDialog = false },
+                title = { Text("Participants") },
+                text = {
+                    Column {
+                        for (p in Phone.split(address)) {
+                            Text(
+                                Contacts.name(context, p) ?: p,
+                                color = colors.accent,
+                                fontSize = 17.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        participantsDialog = false
+                                        openContact(p)
+                                    }
+                                    .padding(vertical = 10.dp),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { participantsDialog = false }) { Text("Fermer") }
+                },
+            )
+        }
         BoxWithConstraints(Modifier.weight(1f)) {
             val maxBubble = maxWidth * 0.75f
             LazyColumn(
@@ -181,6 +222,8 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                                 }
                             },
                             onDelete = { scope.launch(Dispatchers.IO) { repo.deleteMessage(item.message.id) } },
+                            canReact = !group,
+                            onReact = { emoji -> scope.launch(Dispatchers.IO) { Outbox.react(context, item.message, emoji) } },
                         )
                     }
                 }
@@ -205,7 +248,13 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
 }
 
 @Composable
-private fun ConversationHeader(name: String?, address: String, group: Boolean, onBack: () -> Unit) {
+private fun ConversationHeader(
+    name: String?,
+    address: String,
+    group: Boolean,
+    onBack: () -> Unit,
+    onOpenContact: () -> Unit,
+) {
     val colors = Bulles.colors
     Column(
         Modifier
@@ -224,7 +273,9 @@ private fun ConversationHeader(name: String?, address: String, group: Boolean, o
             Column(
                 Modifier
                     .align(Alignment.Center)
-                    .padding(vertical = 6.dp),
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onOpenContact)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Avatar(if (group) null else name, 44.dp)
@@ -257,6 +308,8 @@ private fun MessageBubble(
     maxWidth: androidx.compose.ui.unit.Dp,
     onRetry: () -> Unit,
     onDelete: () -> Unit,
+    canReact: Boolean,
+    onReact: (String?) -> Unit,
 ) {
     val colors = Bulles.colors
     val m = item.message
@@ -291,7 +344,7 @@ private fun MessageBubble(
                 modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
             )
         }
-        Box {
+        Box(Modifier.padding(top = if (m.reactions.isNotEmpty()) 16.dp else 0.dp)) {
             Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
                 for (a in m.attachments) {
                     if (a.mime.startsWith("image/")) {
@@ -336,7 +389,34 @@ private fun MessageBubble(
                     )
                 }
             }
+            if (m.reactions.isNotEmpty()) {
+                ReactionBadge(
+                    reactions = m.reactions,
+                    modifier = Modifier
+                        .align(if (m.outgoing) Alignment.TopStart else Alignment.TopEnd)
+                        .offset(x = if (m.outgoing) (-10).dp else 10.dp, y = (-16).dp),
+                )
+            }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (canReact && m.kind != Kind.MMS_PENDING) {
+                    val mine = m.reactions.firstOrNull { it.mine }?.emoji
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        for (emoji in Reactions.choices) {
+                            Text(
+                                emoji,
+                                fontSize = 24.sp,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (emoji == mine) colors.accent.copy(alpha = 0.25f) else androidx.compose.ui.graphics.Color.Transparent)
+                                    .clickable {
+                                        menu = false
+                                        onReact(if (emoji == mine) null else emoji)
+                                    }
+                                    .padding(6.dp),
+                            )
+                        }
+                    }
+                }
                 if (m.body.isNotEmpty()) {
                     DropdownMenuItem(text = { Text("Copier") }, onClick = {
                         clipboard.setText(AnnotatedString(m.body))
@@ -422,6 +502,26 @@ private fun ImageViewer(id: Long, onDismiss: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             image?.let { Image(it, contentDescription = "Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+        }
+    }
+}
+
+/** Pastille d'emojis posée sur le coin d'une bulle. */
+@Composable
+private fun ReactionBadge(reactions: List<app.bulles.sms.data.Reaction>, modifier: Modifier = Modifier) {
+    val colors = Bulles.colors
+    Row(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.card)
+            .border(1.5.dp, colors.background, RoundedCornerShape(14.dp))
+            .background(colors.receivedBubble.copy(alpha = 0.6f))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        val grouped = reactions.groupBy { it.emoji }
+        for ((emoji, list) in grouped) {
+            Text(emoji, fontSize = 15.sp)
+            if (list.size > 1) Text("${list.size}", fontSize = 11.sp, color = colors.secondaryText)
         }
     }
 }
