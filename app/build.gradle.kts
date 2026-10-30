@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -18,7 +20,7 @@ android {
 
     // Clé de signature permanente, rangée dans le dépôt privé : chaque version s'installe
     // par-dessus la précédente sans perdre les messages.
-    val signingProps = java.util.Properties().apply {
+    val signingProps = Properties().apply {
         rootProject.file("signing/signing.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
     }
     signingConfigs {
