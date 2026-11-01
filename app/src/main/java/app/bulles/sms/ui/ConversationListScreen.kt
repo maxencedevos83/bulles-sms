@@ -229,27 +229,13 @@ fun ConversationListScreen(
                     )
                 }
             }
-            if (searching && filtered.isNotEmpty()) item { SectionTitle("Conversations") }
-            items(filtered, key = { it.conversation.key }) { row ->
-                SwipeableRow(
-                    archived = row.conversation.archived,
-                    onArchive = { archive(row) },
-                    onDelete = { toDelete = row },
-                ) {
-                    ConversationItem(
-                        row = row,
-                        onClick = { onOpen(row.conversation.address) },
-                        onLongClick = { actions = row },
-                    )
-                }
-            }
             if (!searching && folder == 0 && unknownCount > 0) {
                 item("unknown") {
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clickable { folder = 2 }
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Expéditeurs inconnus", color = colors.accent, fontSize = 17.sp, modifier = Modifier.weight(1f))
@@ -265,7 +251,7 @@ fun ConversationListScreen(
                         Modifier
                             .fillMaxWidth()
                             .clickable { folder = 1 }
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("Conversations archivées", color = colors.accent, fontSize = 17.sp, modifier = Modifier.weight(1f))
@@ -273,6 +259,20 @@ fun ConversationListScreen(
                         Spacer(Modifier.width(8.dp))
                         Chevron()
                     }
+                }
+            }
+            if (searching && filtered.isNotEmpty()) item { SectionTitle("Conversations") }
+            items(filtered, key = { it.conversation.key }) { row ->
+                SwipeableRow(
+                    archived = row.conversation.archived,
+                    onArchive = { archive(row) },
+                    onDelete = { toDelete = row },
+                ) {
+                    ConversationItem(
+                        row = row,
+                        onClick = { onOpen(row.conversation.address) },
+                        onLongClick = { actions = row },
+                    )
                 }
             }
             if (hits.isNotEmpty()) {
