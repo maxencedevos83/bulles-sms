@@ -105,7 +105,7 @@ private fun buildItems(messages: List<Message>, group: Boolean): List<ChatItem> 
             message = m,
             firstInGroup = first,
             lastInGroup = last,
-            showStatus = m.outgoing && (m.id == lastOutgoingId || m.status == Status.FAILED),
+            showStatus = m.outgoing && (m.id == lastOutgoingId || m.status == Status.FAILED || m.status == Status.SCHEDULED),
             showSender = group && !m.outgoing && first,
         )
     }
@@ -131,6 +131,7 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     }
     var draft by rememberSaveable(address) { mutableStateOf(initialDraft) }
     var images by remember(address) { mutableStateOf(emptyList<Uri>()) }
+    var extras by remember(address) { mutableStateOf(emptyList<app.bulles.sms.data.NewAttachment>()) }
     val listState = rememberLazyListState()
 
     DisposableEffect(threadKey) {
@@ -146,8 +147,38 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) listState.animateScrollToItem(0) }
 
-    fun send(body: String, picked: List<Uri>) {
-        scope.launch(Dispatchers.IO) { Outbox.send(context, address, body, Outbox.prepareImages(context, picked)) }
+    fun send(body: String, picked: List<Uri>, attached: List<app.bulles.sms.data.NewAttachment>) {
+        scope.launch(Dispatchers.IO) { Outbox.send(context, address, body, Outbox.prepareImages(context, picked) + attached) }
+    }
+
+    /** Appui long sur Envoyer : choix du jour puis de l'heure d'envoi. */
+    fun pickScheduleTime() {
+        val body = draft.trim()
+        if (body.isEmpty() && images.isEmpty() && extras.isEmpty()) return
+        val now = java.util.Calendar.getInstance()
+        android.app.DatePickerDialog(context, { _, y, mo, d ->
+            android.app.TimePickerDialog(context, { _, h, mi ->
+                val at = java.util.Calendar.getInstance().apply {
+                    set(y, mo, d, h, mi, 0)
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }.timeInMillis
+                if (at <= System.currentTimeMillis()) {
+                    android.widget.Toast.makeText(context, "Choisissez une heure à venir.", android.widget.Toast.LENGTH_LONG).show()
+                } else {
+                val picked = images
+                val attached = extras
+                draft = ""
+                images = emptyList()
+                extras = emptyList()
+                scope.launch(Dispatchers.IO) {
+                    app.bulles.sms.sms.Scheduler.schedule(context, address, body, Outbox.prepareImages(context, picked) + attached, at)
+                }
+                android.widget.Toast.makeText(context, "Envoi programmé : " + Format.separator(at), android.widget.Toast.LENGTH_LONG).show()
+                }
+            }, now.get(java.util.Calendar.HOUR_OF_DAY), now.get(java.util.Calendar.MINUTE), true).show()
+        }, now.get(java.util.Calendar.YEAR), now.get(java.util.Calendar.MONTH), now.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+            datePicker.minDate = now.timeInMillis - 1000
+        }.show()
     }
 
     Column(
@@ -226,7 +257,8 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                                 }
                             },
                             onDelete = { scope.launch(Dispatchers.IO) { repo.deleteMessage(item.message.id) } },
-                            canReact = !group,
+                            canReact = true,
+                            onSendNow = { scope.launch(Dispatchers.IO) { app.bulles.sms.sms.Scheduler.sendNow(context, item.message.id) } },
                             onReact = { emoji -> scope.launch(Dispatchers.IO) { Outbox.react(context, item.message, emoji) } },
                         )
                     }
@@ -238,14 +270,19 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             onTextChange = { draft = it },
             images = images,
             onImagesChange = { images = it },
+            extras = extras,
+            onExtrasChange = { extras = it },
+            onSchedule = ::pickScheduleTime,
             onSend = {
                 val body = draft.trim()
-                if (body.isNotEmpty() || images.isNotEmpty()) {
+                if (body.isNotEmpty() || images.isNotEmpty() || extras.isNotEmpty()) {
                     val picked = images
+                    val attached = extras
                     draft = ""
                     images = emptyList()
+                    extras = emptyList()
                     Sounds.playSend(context)
-                    send(body, picked)
+                    send(body, picked, attached)
                 }
             },
         )
@@ -315,6 +352,7 @@ private fun MessageBubble(
     onDelete: () -> Unit,
     canReact: Boolean,
     onReact: (String?) -> Unit,
+    onSendNow: () -> Unit = {},
 ) {
     val colors = Bulles.colors
     val m = item.message
@@ -353,7 +391,10 @@ private fun MessageBubble(
         Box(Modifier.padding(top = if (m.reactions.isNotEmpty()) 16.dp else 0.dp)) {
             Column(horizontalAlignment = if (m.outgoing) Alignment.End else Alignment.Start) {
                 for (a in m.attachments) {
-                    if (a.mime.startsWith("image/")) {
+                    if (!a.mime.startsWith("image/")) {
+                        MediaTile(id = a.id, mime = a.mime, outgoing = m.outgoing, maxWidth = maxWidth, onLongClick = { menu = true })
+                        Spacer(Modifier.height(2.dp))
+                    } else {
                         AttachmentImage(
                             id = a.id,
                             maxWidth = maxWidth,
@@ -437,13 +478,19 @@ private fun MessageBubble(
                         if (speakingThis) Speech.stop() else Speech.speak(speakContext, m.id, m.body)
                     })
                 }
+                if (m.status == Status.SCHEDULED) {
+                    DropdownMenuItem(text = { Text("Envoyer maintenant") }, onClick = {
+                        menu = false
+                        onSendNow()
+                    })
+                }
                 if (m.status == Status.FAILED) {
                     DropdownMenuItem(text = { Text(if (m.kind == Kind.MMS_PENDING) "Télécharger" else "Renvoyer") }, onClick = {
                         menu = false
                         onRetry()
                     })
                 }
-                DropdownMenuItem(text = { Text("Supprimer", color = colors.danger) }, onClick = {
+                DropdownMenuItem(text = { Text(if (m.status == Status.SCHEDULED) "Annuler l'envoi programmé" else "Supprimer", color = colors.danger) }, onClick = {
                     menu = false
                     onDelete()
                 })
@@ -456,6 +503,7 @@ private fun MessageBubble(
                 Status.SENT -> "Envoyé" to colors.secondaryText
                 Status.DELIVERED -> "Distribué" to colors.secondaryText
                 Status.FAILED -> "Non envoyé · Touchez pour renvoyer" to colors.danger
+                Status.SCHEDULED -> "🕒 Programmé : ${Format.separator(m.date)}" to colors.accent
                 else -> null to colors.secondaryText
             }
             if (label != null) {

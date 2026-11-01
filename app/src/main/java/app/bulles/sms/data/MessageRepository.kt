@@ -86,7 +86,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         val sql = """
             SELECT m.thread_key, m.address, m.body, m.date, m.outgoing,
                    (SELECT COUNT(*) FROM messages u WHERE u.thread_key = m.thread_key AND u.read = 0),
-                   EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.mime LIKE 'image/%'),
+                   (SELECT a.mime FROM attachments a WHERE a.message_id = m.id ORDER BY a.id LIMIT 1),
                    COALESCE(t.pinned, 0), COALESCE(t.archived, 0)
             FROM messages m
             LEFT JOIN threads t ON t.thread_key = m.thread_key
@@ -105,7 +105,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             lastDate = c.getLong(3),
                             lastOutgoing = c.getInt(4) == 1,
                             unread = c.getInt(5),
-                            lastHasImage = c.getInt(6) == 1,
+                            lastHasImage = c.getString(6)?.startsWith("image/") == true,
+                            lastMime = c.getString(6),
                             pinned = c.getInt(7) == 1,
                             archived = c.getInt(8) == 1,
                         )
@@ -115,15 +116,25 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         }
     }
 
-    fun messages(threadKey: String): List<Message> =
+    fun messages(threadKey: String): List<Message> = loadMessages("m.thread_key = ?", arrayOf(threadKey))
+
+    fun message(id: Long): Message? = loadMessages("m.id = ?", arrayOf(id)).firstOrNull()
+
+    /** Messages programmés : (id, heure d'envoi). */
+    fun scheduled(): List<Pair<Long, Long>> =
+        db.query("SELECT id, date FROM messages WHERE status = ?", arrayOf(Status.SCHEDULED)).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0) to c.getLong(1)) }
+        }
+
+    private fun loadMessages(where: String, args: Array<Any>): List<Message> =
         db.query(
             """
             SELECT m.id, m.address, m.body, m.date, m.outgoing, m.status, m.read, m.kind, m.sender,
                    (SELECT group_concat(a.id || ':' || a.mime, '|') FROM attachments a WHERE a.message_id = m.id),
                    (SELECT group_concat((CASE WHEN r.sender = '' THEN '1' ELSE '0' END) || r.emoji, '|') FROM reactions r WHERE r.message_id = m.id)
-            FROM messages m WHERE m.thread_key = ? ORDER BY m.date ASC, m.id ASC
+            FROM messages m WHERE $where ORDER BY m.date ASC, m.id ASC
             """.trimIndent(),
-            arrayOf(threadKey)
+            args
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
@@ -201,6 +212,57 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         db.query("SELECT key, address FROM blocked ORDER BY address", emptyArray<Any?>()).use { c ->
             buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
         }
+
+    /** Parcourt tous les messages (hors MMS non téléchargés) pour la sauvegarde. */
+    fun forEachMessageForBackup(block: (BackupMessage) -> Unit) {
+        var lastId = 0L
+        while (true) {
+            // Par pages, pour ne jamais garder toutes les photos en mémoire.
+            val page = db.query(
+                "SELECT id, address, body, date, outgoing, status, read, kind, sender FROM messages WHERE id > ? AND kind != ? ORDER BY id LIMIT 200",
+                arrayOf(lastId, Kind.MMS_PENDING)
+            ).use { c ->
+                buildList {
+                    while (c.moveToNext()) {
+                        add(listOf(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4) == 1, c.getInt(5), c.getInt(6) == 1, c.getInt(7), c.getString(8)))
+                    }
+                }
+            }
+            if (page.isEmpty()) return
+            for (r in page) {
+                val id = r[0] as Long
+                lastId = id
+                val attachments = db.query("SELECT mime, data FROM attachments WHERE message_id = ? ORDER BY id", arrayOf(id)).use { c ->
+                    buildList { while (c.moveToNext()) add(NewAttachment(c.getString(0), c.getBlob(1))) }
+                }
+                val reactions = db.query("SELECT sender, emoji FROM reactions WHERE message_id = ?", arrayOf(id)).use { c ->
+                    buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
+                }
+                block(
+                    BackupMessage(
+                        address = r[1] as String, body = r[2] as String, date = r[3] as Long, outgoing = r[4] as Boolean,
+                        status = r[5] as Int, read = r[6] as Boolean, kind = r[7] as Int, sender = r[8] as String?,
+                        attachments = attachments, reactions = reactions,
+                    )
+                )
+            }
+        }
+    }
+
+    /** Conversations épinglées / archivées : clé → (épinglée, archivée). */
+    fun threadFlags(): List<Pair<String, Pair<Boolean, Boolean>>> =
+        db.query("SELECT thread_key, pinned, archived FROM threads", emptyArray<Any?>()).use { c ->
+            buildList { while (c.moveToNext()) add(Pair(c.getString(0), Pair(c.getInt(1) == 1, c.getInt(2) == 1))) }
+        }
+
+    @Synchronized
+    fun restoreReaction(messageId: Long, sender: String, emoji: String) {
+        db.insert("reactions", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("message_id", messageId)
+            put("sender", sender)
+            put("emoji", emoji)
+        })
+    }
 
     fun attachmentData(id: Long): ByteArray? =
         db.query("SELECT data FROM attachments WHERE id = ?", arrayOf(id)).use { c ->

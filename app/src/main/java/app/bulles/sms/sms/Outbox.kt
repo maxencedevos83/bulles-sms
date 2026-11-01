@@ -24,9 +24,13 @@ object Outbox {
     fun react(context: Context, message: Message, emoji: String?) {
         val repo = BullesApp.repo(context)
         repo.setMyReaction(message.id, emoji)
-        if (emoji == null || Phone.isGroup(message.address)) return
+        if (emoji == null) return
         val text = Reactions.outgoingText(emoji, message.body, message.attachments.isNotEmpty())
-        SmsSender.send(context, message.address, text, store = false)
+        if (Phone.isGroup(message.address)) {
+            MmsSender.send(context, message.address, text, emptyList(), store = false)
+        } else {
+            SmsSender.send(context, message.address, text, store = false)
+        }
     }
 
     fun retry(context: Context, message: Message) {

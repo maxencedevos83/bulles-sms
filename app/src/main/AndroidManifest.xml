@@ -15,6 +15,11 @@
     <!-- Lecture locale de votre propre numéro, pour vous exclure des conversations de groupe. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
+    <!-- Envois programmés : alarme à l'heure choisie, reposée après un redémarrage. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Messages vocaux (enregistrés seulement quand vous appuyez sur le micro). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Aucun accès réseau : même si une bibliothèque le demandait, il est retiré ici. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
@@ -97,6 +102,19 @@
         <receiver
             android:name=".sms.NotificationActionReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".sms.ScheduledSendReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".sms.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Fichiers échangés avec le service MMS du système (non exporté). -->
         <provider

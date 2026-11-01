@@ -20,6 +20,7 @@ class BullesApp : Application() {
         Notifications.createChannel(this)
         AppLock.init(this)
         app.bulles.sms.sms.Sounds.preload(this)
+        app.bulles.sms.ui.MediaFiles.clear(this)
     }
 
     companion object {

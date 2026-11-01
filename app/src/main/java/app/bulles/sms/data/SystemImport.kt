@@ -179,6 +179,10 @@ object SystemImport {
                         val data = if (raw.size <= MAX_STORED_IMAGE) raw else Images.compress(raw, MAX_STORED_IMAGE)
                         if (data != null) images += NewAttachment(type, data)
                     }
+                    app.bulles.sms.mms.MediaKind.of(type) != app.bulles.sms.mms.MediaKind.OTHER -> {
+                        val raw = Images.read(context, Uri.parse("content://mms/part/$partId")) ?: continue
+                        if (raw.size <= 8 * 1024 * 1024) images += NewAttachment(app.bulles.sms.mms.MediaKind.normalizeMime(type), raw)
+                    }
                 }
             }
         }

@@ -1,6 +1,8 @@
 package app.bulles.sms.ui
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -165,6 +167,55 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
         }
 
         val repo = remember { BullesApp.repo(context) }
+        val cards = remember { app.bulles.sms.sms.Sim.cards(context) }
+        var sim by remember { mutableStateOf(settings.simSubscriptionId) }
+        if (cards.size > 1) {
+            Section("SIM pour l'envoi") {
+                val options = listOf(-1 to "Automatique (choix d'Android)") + cards.map { it.subscriptionId to it.label }
+                options.forEachIndexed { i, (id, label) ->
+                    if (i > 0) Divider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                settings.simSubscriptionId = id
+                                sim = id
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, color = colors.text, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        if (sim == id) Text("✓", color = colors.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        BackupSection(repo)
+
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val alarms = remember { context.getSystemService(android.app.AlarmManager::class.java) }
+            if (!alarms.canScheduleExactAlarms()) {
+                Section("Envois programmés") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                                            .setData(android.net.Uri.parse("package:" + context.packageName))
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp)
+                    ) {
+                        Text("Autoriser l'envoi à la minute près", color = colors.accent, fontSize = 17.sp)
+                    }
+                }
+            }
+        }
+
         val version by repo.changes.collectAsState()
         val blocked by produceState(initialValue = emptyList<Pair<String, String>>(), version) {
             value = withContext(Dispatchers.IO) { repo.blockedNumbers() }
@@ -274,4 +325,111 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 @Composable
 private fun Divider() {
     Box(Modifier.padding(start = 16.dp)) { Hairline() }
+}
+
+/** Export et import d'une sauvegarde chiffrée par mot de passe. */
+@Composable
+private fun BackupSection(repo: app.bulles.sms.data.MessageRepository) {
+    val context = LocalContext.current
+    val colors = Bulles.colors
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf<String?>(null) }
+    // Étape en cours : export ou import, avec le fichier choisi.
+    var pending by remember { mutableStateOf<Pair<Boolean, android.net.Uri>?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) pending = true to uri
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) pending = false to uri
+    }
+
+    Section("Sauvegarde") {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = busy == null) {
+                    exportLauncher.launch("bulles-" + java.time.LocalDate.now() + ".bulles")
+                }
+                .padding(horizontal = 16.dp, vertical = 13.dp)
+        ) {
+            Text(busy ?: "Exporter une sauvegarde chiffrée", color = colors.accent, fontSize = 17.sp)
+        }
+        Divider()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = busy == null) { importLauncher.launch(arrayOf("*/*")) }
+                .padding(horizontal = 16.dp, vertical = 13.dp)
+        ) {
+            Text("Restaurer une sauvegarde", color = colors.accent, fontSize = 17.sp)
+        }
+    }
+
+    pending?.let { (export, uri) ->
+        var password by remember { mutableStateOf("") }
+        var confirm by remember { mutableStateOf("") }
+        val valid = password.length >= 6 && (!export || password == confirm)
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text(if (export) "Mot de passe de la sauvegarde" else "Mot de passe") },
+            text = {
+                Column {
+                    Text(
+                        if (export) "Il sera demandé pour restaurer. Sans lui, personne (pas même vous) ne pourra lire la sauvegarde."
+                        else "Entrez le mot de passe choisi lors de l'export.",
+                        fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Mot de passe (6 caractères min.)") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    )
+                    if (export) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = confirm,
+                            onValueChange = { confirm = it },
+                            label = { Text("Confirmer") },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(enabled = valid, onClick = {
+                    val chars = password.toCharArray()
+                    pending = null
+                    busy = if (export) "Export en cours…" else "Restauration en cours…"
+                    scope.launch {
+                        val message = withContext(Dispatchers.IO) {
+                            try {
+                                if (export) {
+                                    val n = app.bulles.sms.data.Backup.export(context, uri, chars, repo)
+                                    "$n messages sauvegardés et chiffrés."
+                                } else {
+                                    val n = app.bulles.sms.data.Backup.import(context, uri, chars, repo)
+                                    if (n == 0) "Aucun nouveau message : tout était déjà là." else "$n messages restaurés."
+                                }
+                            } catch (e: app.bulles.sms.data.Backup.WrongPassword) {
+                                "Mot de passe incorrect."
+                            } catch (e: Throwable) {
+                                "Échec : " + (e.message ?: e.javaClass.simpleName)
+                            } finally {
+                                chars.fill(' ')
+                            }
+                        }
+                        busy = null
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                }) { Text(if (export) "Exporter" else "Restaurer") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { pending = null }) { Text("Annuler") }
+            },
+        )
+    }
 }

@@ -373,7 +373,7 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                 Chevron()
             }
             Text(
-                (if (c.lastOutgoing) "Vous : " else "") + c.lastBody.ifBlank { if (c.lastHasImage) "Photo" else "MMS" },
+                (if (c.lastOutgoing) "Vous : " else "") + c.lastBody.ifBlank { c.lastMime?.let(app.bulles.sms.mms.MediaKind::label) ?: "MMS" },
                 color = colors.secondaryText,
                 fontSize = 15.sp,
                 maxLines = 2,

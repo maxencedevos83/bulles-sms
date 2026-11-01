@@ -51,13 +51,7 @@ object SmsSender {
         }
     }
 
-    private fun smsManager(context: Context): SmsManager =
-        if (Build.VERSION.SDK_INT >= 31) {
-            context.getSystemService(SmsManager::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            SmsManager.getDefault()
-        }
+    private fun smsManager(context: Context): SmsManager = Sim.smsManager(context)
 
     private fun statusIntent(context: Context, action: String, id: Long, part: Int): PendingIntent {
         val intent = Intent(context, SmsStatusReceiver::class.java)

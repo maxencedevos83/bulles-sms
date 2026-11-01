@@ -370,6 +370,9 @@ object Pdu {
         for (p in parts) {
             val tag = when {
                 p.mime.startsWith("image/") -> "<img src=\"${p.name}\" region=\"Image\"/>"
+                p.mime.startsWith("video/") -> "<video src=\"${p.name}\" region=\"Image\"/>"
+                p.mime.startsWith("audio/") -> "<audio src=\"${p.name}\"/>"
+                p.mime.contains("vcard") -> "<ref src=\"${p.name}\"/>"
                 p.mime.startsWith("text/") -> "<text src=\"${p.name}\" region=\"Text\"/>"
                 else -> continue
             }

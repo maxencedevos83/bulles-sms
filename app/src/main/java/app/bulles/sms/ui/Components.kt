@@ -17,6 +17,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -100,14 +102,15 @@ fun BackChevron(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun SendButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun SendButton(enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null) {
     val accent = Bulles.colors.accent
     Box(
         modifier = modifier
             .size(30.dp)
             .clip(CircleShape)
             .background(if (enabled) accent else Bulles.colors.separator)
-            .clickable(enabled = enabled, onClick = onClick),
+            .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(14.dp)) {
@@ -130,14 +133,37 @@ fun ComposerBar(
     images: List<Uri> = emptyList(),
     onImagesChange: ((List<Uri>) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    extras: List<app.bulles.sms.data.NewAttachment> = emptyList(),
+    onExtrasChange: ((List<app.bulles.sms.data.NewAttachment>) -> Unit)? = null,
+    onSchedule: (() -> Unit)? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var attachMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var recording by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            MediaFiles.readVideo(context, uri)
+                .onSuccess { onExtrasChange?.invoke(extras + it) }
+                .onFailure { android.widget.Toast.makeText(context, it.message, android.widget.Toast.LENGTH_LONG).show() }
+        }
+    }
+    val contactPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
+        if (uri != null) {
+            val card = MediaFiles.readContact(context, uri)
+            if (card != null) onExtrasChange?.invoke(extras + card)
+            else android.widget.Toast.makeText(context, "Contact illisible.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    if (recording) {
+        VoiceRecorderDialog(onDismiss = { recording = false }, onRecorded = { onExtrasChange?.invoke(extras + it) })
+    }
     val colors = Bulles.colors
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MAX_IMAGES)
     ) { picked ->
         if (picked.isNotEmpty()) onImagesChange?.invoke((images + picked).distinct().take(MAX_IMAGES))
     }
-    val canSend = text.isNotBlank() || images.isNotEmpty()
+    val canSend = text.isNotBlank() || images.isNotEmpty() || extras.isNotEmpty()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -155,11 +181,33 @@ fun ComposerBar(
                     .clip(CircleShape)
                     .background(colors.field)
                     .clickable {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        if (onExtrasChange != null) {
+                            attachMenu = true
+                        } else {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Add, contentDescription = "Ajouter une photo", tint = colors.secondaryText, modifier = Modifier.size(22.dp))
+                Icon(Icons.Filled.Add, contentDescription = "Ajouter une pièce jointe", tint = colors.secondaryText, modifier = Modifier.size(22.dp))
+                androidx.compose.material3.DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("📷  Photos") }, onClick = {
+                        attachMenu = false
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("🎬  Vidéo") }, onClick = {
+                        attachMenu = false
+                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                    })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("🎤  Message vocal") }, onClick = {
+                        attachMenu = false
+                        recording = true
+                    })
+                    androidx.compose.material3.DropdownMenuItem(text = { Text("👤  Contact") }, onClick = {
+                        attachMenu = false
+                        contactPicker.launch(null)
+                    })
+                }
             }
         }
         Column(
@@ -167,6 +215,43 @@ fun ComposerBar(
                 .weight(1f)
                 .border(1.dp, colors.separator, RoundedCornerShape(18.dp))
         ) {
+            if (extras.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (extra in extras) {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.field)
+                                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val label = when (app.bulles.sms.mms.MediaKind.of(extra.mime)) {
+                                app.bulles.sms.mms.MediaKind.VIDEO -> "🎬 Vidéo"
+                                app.bulles.sms.mms.MediaKind.AUDIO -> "🎤 Message vocal"
+                                app.bulles.sms.mms.MediaKind.CONTACT -> "👤 " + (app.bulles.sms.mms.MediaKind.contactName(extra.data) ?: "Contact")
+                                else -> "📎 Pièce jointe"
+                            }
+                            Text(label, color = colors.text, fontSize = 14.sp)
+                            Box(
+                                Modifier
+                                    .padding(start = 4.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onExtrasChange?.invoke(extras - extra) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Retirer", tint = colors.secondaryText, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
             if (images.isNotEmpty()) {
                 Row(
                     Modifier
@@ -231,7 +316,7 @@ fun ComposerBar(
                     )
                 }
                 if (canSend) {
-                    SendButton(enabled = enabled, onClick = onSend)
+                    SendButton(enabled = enabled, onClick = onSend, onLongClick = onSchedule)
                 }
             }
         }

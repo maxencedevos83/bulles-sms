@@ -27,6 +27,7 @@ data class Conversation(
     val lastOutgoing: Boolean,
     val unread: Int,
     val lastHasImage: Boolean = false,
+    val lastMime: String? = null,
     val pinned: Boolean = false,
     val archived: Boolean = false,
 )
@@ -40,6 +41,9 @@ object Status {
     const val SENT = 2
     const val DELIVERED = 3
     const val FAILED = 4
+
+    /** Envoi programmé : la date du message est l'heure d'envoi prévue. */
+    const val SCHEDULED = 5
 }
 
 object Kind {

@@ -81,13 +81,14 @@ class MmsStatusReceiver : BroadcastReceiver() {
     }
 }
 
-/** Texte et photos extraits des parties d'un MMS. */
+/** Texte et pièces jointes (photos, vidéos, audio, cartes de contact) d'un MMS. */
 class MmsContent(val text: String, val images: List<NewAttachment>) {
     val preview: String
-        get() = text.ifBlank { if (images.size > 1) "${images.size} photos" else "Photo" }
+        get() = text.ifBlank { MediaKind.preview(images.map { it.mime }) }
 
     companion object {
         private const val MAX_STORED_IMAGE = 1024 * 1024
+        private const val MAX_STORED_MEDIA = 8 * 1024 * 1024
 
         fun from(parts: List<Pdu.Part>, subject: String?): MmsContent {
             val text = StringBuilder()
@@ -109,9 +110,10 @@ class MmsContent(val text: String, val images: List<NewAttachment>) {
                         }
                         if (data != null) images += NewAttachment(p.contentType, data) else unsupported += "image"
                     }
+                    MediaKind.of(p.contentType) != MediaKind.OTHER && p.data.size <= MAX_STORED_MEDIA ->
+                        images += NewAttachment(MediaKind.normalizeMime(p.contentType), p.data)
                     p.contentType.startsWith("video/") -> unsupported += "vidéo"
                     p.contentType.startsWith("audio/") -> unsupported += "audio"
-                    p.contentType.contains("vcard") -> unsupported += "contact"
                     else -> Unit
                 }
             }

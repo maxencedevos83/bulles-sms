@@ -21,13 +21,8 @@ object MmsSender {
 
     private const val DEFAULT_MAX_SIZE = 300 * 1024
 
-    fun smsManager(context: Context): SmsManager =
-        if (Build.VERSION.SDK_INT >= 31) {
-            context.getSystemService(SmsManager::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            SmsManager.getDefault()
-        }
+    /** Téléchargement et accusés : SIM par défaut (celle qui reçoit les données). */
+    fun smsManager(context: Context): SmsManager = app.bulles.sms.sms.Sim.defaultManager(context)
 
     /** Taille maximale d'un MMS chez l'opérateur (300 Ko si inconnue). */
     fun maxMessageSize(context: Context): Int = try {
@@ -42,9 +37,10 @@ object MmsSender {
      * Envoie un MMS (texte et/ou photos, un ou plusieurs destinataires). Les photos doivent
      * déjà être compressées. À appeler hors du thread principal.
      */
-    fun send(context: Context, addresses: String, body: String, images: List<NewAttachment>) {
+    fun send(context: Context, addresses: String, body: String, images: List<NewAttachment>, store: Boolean = true) {
         val repo = BullesApp.repo(context)
-        val id = repo.insert(
+        // [store] = false : envoi technique (réaction dans un groupe) sans bulle affichée.
+        val id = if (!store) -(System.currentTimeMillis() % 1_000_000_000L) - 2 else repo.insert(
             address = addresses,
             body = body,
             date = System.currentTimeMillis(),
@@ -59,7 +55,8 @@ object MmsSender {
         try {
             val parts = ArrayList<Pdu.OutgoingPart>()
             images.forEachIndexed { i, img ->
-                parts += Pdu.OutgoingPart(img.mime, "image$i.jpg", "image$i", img.data)
+                val ext = MediaKind.extension(img.mime)
+                parts += Pdu.OutgoingPart(img.mime, "part$i.$ext", "part$i", img.data)
             }
             if (body.isNotEmpty()) {
                 parts += Pdu.OutgoingPart("text/plain", "text0.txt", "text0", body.toByteArray(Charsets.UTF_8))
@@ -76,7 +73,7 @@ object MmsSender {
                     .putExtra(EXTRA_FILE, file.name),
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            smsManager(context).sendMultimediaMessage(context, MmsFiles.uriFor(context, file), null, null, sent)
+            app.bulles.sms.sms.Sim.smsManager(context).sendMultimediaMessage(context, MmsFiles.uriFor(context, file), null, null, sent)
         } catch (e: Exception) {
             repo.updateStatus(id, Status.FAILED)
         }

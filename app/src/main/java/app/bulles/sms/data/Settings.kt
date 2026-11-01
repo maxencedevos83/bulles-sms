@@ -28,6 +28,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("reactions_converted_v3", false)
         set(value) = prefs.edit().putBoolean("reactions_converted_v3", value).apply()
 
+    /** SIM utilisée pour envoyer (-1 = celle choisie par Android). */
+    var simSubscriptionId: Int
+        get() = prefs.getInt("sim_subscription_id", -1)
+        set(value) = prefs.edit().putInt("sim_subscription_id", value).apply()
+
     var sounds: Boolean
         get() = prefs.getBoolean("sounds", true)
         set(value) = prefs.edit().putBoolean("sounds", value).apply()
