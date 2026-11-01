@@ -135,7 +135,10 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
 
     DisposableEffect(threadKey) {
         AppLock.visibleThreadKey = threadKey
-        onDispose { if (AppLock.visibleThreadKey == threadKey) AppLock.visibleThreadKey = null }
+        onDispose {
+            if (AppLock.visibleThreadKey == threadKey) AppLock.visibleThreadKey = null
+            Speech.stop()
+        }
     }
     LaunchedEffect(version, threadKey) {
         withContext(Dispatchers.IO) { repo.markRead(threadKey) }
@@ -317,6 +320,7 @@ private fun MessageBubble(
     val m = item.message
     val clipboard = LocalClipboardManager.current
     var menu by remember { mutableStateOf(false) }
+    val speakingId by Speech.speaking.collectAsState()
     var viewer by remember { mutableStateOf<Long?>(null) }
 
     // Coins réduits côté expéditeur pour relier visuellement les bulles d'un même groupe.
@@ -423,6 +427,14 @@ private fun MessageBubble(
                     DropdownMenuItem(text = { Text("Copier") }, onClick = {
                         clipboard.setText(AnnotatedString(m.body))
                         menu = false
+                    })
+                }
+                if (m.body.isNotBlank() && m.kind != Kind.MMS_PENDING) {
+                    val speakingThis = speakingId == m.id
+                    val speakContext = LocalContext.current
+                    DropdownMenuItem(text = { Text(if (speakingThis) "Arrêter la lecture" else "Lire à voix haute") }, onClick = {
+                        menu = false
+                        if (speakingThis) Speech.stop() else Speech.speak(speakContext, m.id, m.body)
                     })
                 }
                 if (m.status == Status.FAILED) {
