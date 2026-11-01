@@ -30,6 +30,7 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                 val url = pdu?.contentLocation
                 if (pdu != null && pdu.type == Pdu.TYPE_NOTIFICATION_IND && url != null) {
                     val repo = BullesApp.repo(context)
+                    if (pdu.from != null && repo.isBlocked(pdu.from)) return@thread
                     if (pdu.transactionId == null || !repo.hasMmsTransaction(pdu.transactionId)) {
                         val id = repo.insert(
                             address = pdu.from ?: "Inconnu",

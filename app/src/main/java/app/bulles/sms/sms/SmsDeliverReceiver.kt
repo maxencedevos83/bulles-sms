@@ -27,6 +27,8 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         thread {
             try {
                 val repo = BullesApp.repo(context)
+                // Numéro bloqué : le message est ignoré, sans notification.
+                if (repo.isBlocked(address)) return@thread
                 // Réaction (« A aimé « … » ») : on l'affiche sur la bulle au lieu d'un nouveau message.
                 val reaction = Reactions.parse(body)
                 val target = reaction?.let { repo.applyReaction(Phone.key(address), address, it) }

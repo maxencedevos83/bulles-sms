@@ -42,6 +42,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -53,7 +55,16 @@ import app.bulles.sms.BullesApp
 import app.bulles.sms.data.Contacts
 import app.bulles.sms.data.Conversation
 import app.bulles.sms.data.Phone
+import app.bulles.sms.data.SearchHit
 import app.bulles.sms.data.SystemImport
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -83,13 +94,29 @@ fun ConversationListScreen(
         }
     }
     var query by rememberSaveable { mutableStateOf("") }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var toDelete by remember { mutableStateOf<ConversationRow?>(null) }
+    var actions by remember { mutableStateOf<ConversationRow?>(null) }
+    BackHandler(enabled = showArchived) { showArchived = false }
 
-    val filtered = if (query.isBlank()) rows else rows.filter { row ->
-        row.name?.contains(query, ignoreCase = true) == true ||
-            row.conversation.address.contains(query) ||
-            row.conversation.lastBody.contains(query, ignoreCase = true)
+    val searching = query.isNotBlank()
+    val filtered = if (!searching) {
+        rows.filter { it.conversation.archived == showArchived }
+    } else {
+        rows.filter { row ->
+            row.name?.contains(query, ignoreCase = true) == true ||
+                row.conversation.address.contains(query)
+        }
+    }
+    val archivedCount = rows.count { it.conversation.archived }
+    val names = remember(rows) { rows.associate { it.conversation.key to (it.name ?: it.conversation.address) } }
+    val hits by produceState(initialValue = emptyList<SearchHit>(), query, version) {
+        value = if (query.trim().length < 2) emptyList() else withContext(Dispatchers.IO) { repo.search(query) }
+    }
+
+    fun archive(row: ConversationRow) {
+        scope.launch(Dispatchers.IO) { repo.setArchived(row.conversation.key, !row.conversation.archived) }
     }
 
     Column(
@@ -104,8 +131,22 @@ fun ConversationListScreen(
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onSettings) {
-                Icon(Icons.Outlined.Settings, contentDescription = "Réglages", tint = colors.accent)
+            if (showArchived) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showArchived = false }
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BackChevron()
+                    Spacer(Modifier.width(6.dp))
+                    Text("Messages", color = colors.accent, fontSize = 17.sp)
+                }
+            } else {
+                IconButton(onClick = onSettings) {
+                    Icon(Icons.Outlined.Settings, contentDescription = "Réglages", tint = colors.accent)
+                }
             }
             Spacer(Modifier.weight(1f))
             IconButton(onClick = onCompose) {
@@ -116,7 +157,7 @@ fun ConversationListScreen(
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Text(
-                    "Messages",
+                    if (showArchived) "Archivées" else "Messages",
                     color = colors.text,
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
@@ -133,12 +174,13 @@ fun ConversationListScreen(
                 }
                 Spacer(Modifier.height(6.dp))
             }
-            if (filtered.isEmpty()) {
+            if (filtered.isEmpty() && hits.isEmpty()) {
                 item {
                     Text(
                         when {
                             importing -> ""
-                            query.isBlank() -> "Aucune conversation"
+                            showArchived && !searching -> "Aucune conversation archivée"
+                            !searching -> "Aucune conversation"
                             else -> "Aucun résultat"
                         },
                         color = colors.secondaryText,
@@ -150,15 +192,97 @@ fun ConversationListScreen(
                     )
                 }
             }
+            if (searching && filtered.isNotEmpty()) item { SectionTitle("Conversations") }
             items(filtered, key = { it.conversation.key }) { row ->
-                ConversationItem(
-                    row = row,
-                    onClick = { onOpen(row.conversation.address) },
-                    onLongClick = { toDelete = row },
-                )
+                SwipeableRow(
+                    archived = row.conversation.archived,
+                    onArchive = { archive(row) },
+                    onDelete = { toDelete = row },
+                ) {
+                    ConversationItem(
+                        row = row,
+                        onClick = { onOpen(row.conversation.address) },
+                        onLongClick = { actions = row },
+                    )
+                }
+            }
+            if (!searching && !showArchived && archivedCount > 0) {
+                item("archived") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { showArchived = true }
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Conversations archivées", color = colors.accent, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text("$archivedCount", color = colors.secondaryText, fontSize = 17.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Chevron()
+                    }
+                }
+            }
+            if (hits.isNotEmpty()) {
+                item { SectionTitle("Messages") }
+                items(hits, key = { "hit-${it.id}" }) { hit ->
+                    SearchHitItem(
+                        hit = hit,
+                        name = names[Phone.key(hit.address)] ?: hit.address,
+                        query = query.trim(),
+                        onClick = { onOpen(hit.address) },
+                    )
+                }
             }
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
+    }
+
+    actions?.let { row ->
+        val c = row.conversation
+        AlertDialog(
+            onDismissRequest = { actions = null },
+            title = { Text(row.name ?: c.address, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    fun Action(label: String, danger: Boolean = false, onClick: () -> Unit) = Triple(label, danger, onClick)
+                    val list = buildList {
+                    add(Action(if (c.pinned) "Désépingler" else "Épingler en haut") {
+                        scope.launch(Dispatchers.IO) { repo.setPinned(c.key, !c.pinned) }
+                    })
+                    add(Action(if (c.archived) "Désarchiver" else "Archiver") { archive(row) })
+                    if (c.unread > 0) {
+                        add(Action("Marquer comme lu") { scope.launch(Dispatchers.IO) { repo.markRead(c.key) } })
+                    }
+                    if (!row.group) {
+                        add(Action("Bloquer ce numéro", danger = true) {
+                            scope.launch(Dispatchers.IO) { repo.block(c.address) }
+                            android.widget.Toast.makeText(
+                                context,
+                                "Numéro bloqué : ses messages seront ignorés. Débloquez-le dans les réglages.",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        })
+                    }
+                    add(Action("Supprimer", danger = true) { toDelete = row })
+                    }
+                    for ((label, danger, onClick) in list) {
+                        Text(
+                            label,
+                            color = if (danger) colors.danger else colors.accent,
+                            fontSize = 17.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    actions = null
+                                    onClick()
+                                }
+                                .padding(vertical = 12.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { actions = null }) { Text("Fermer") } },
+        )
     }
 
     toDelete?.let { row ->
@@ -244,6 +368,7 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (c.pinned) Text("📌", fontSize = 12.sp)
                 Text(Format.listDate(c.lastDate), color = colors.secondaryText, fontSize = 15.sp)
                 Chevron()
             }
@@ -255,6 +380,115 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                 overflow = TextOverflow.Ellipsis,
                 lineHeight = 19.sp,
                 modifier = Modifier.padding(end = 16.dp, top = 1.dp, bottom = 10.dp),
+            )
+            Hairline()
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(title: String) {
+    Text(
+        title,
+        color = Bulles.colors.text,
+        fontSize = 20.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp),
+    )
+}
+
+/** Balayer vers la droite : archiver. Vers la gauche : supprimer (avec confirmation). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableRow(
+    archived: Boolean,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val colors = Bulles.colors
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> onArchive()
+                SwipeToDismissBoxValue.EndToStart -> onDelete()
+                SwipeToDismissBoxValue.Settled -> Unit
+            }
+            false // la ligne revient en place ; la liste se met à jour d'elle-même
+        },
+    )
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            val toDelete = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(if (toDelete) colors.danger else colors.accent)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = if (toDelete) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Text(
+                    if (toDelete) "Supprimer" else if (archived) "Désarchiver" else "Archiver",
+                    color = androidx.compose.ui.graphics.Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        },
+    ) {
+        Box(Modifier.background(colors.background)) { content() }
+    }
+}
+
+@Composable
+private fun SearchHitItem(hit: SearchHit, name: String, query: String, onClick: () -> Unit) {
+    val colors = Bulles.colors
+    // Extrait centré sur le mot trouvé, mis en gras.
+    val index = hit.body.indexOf(query, ignoreCase = true)
+    val start = if (index > 40) hit.body.lastIndexOf(' ', index - 30).coerceAtLeast(0) else 0
+    val snippet = (if (start > 0) "…" else "") + hit.body.substring(start).trimStart()
+    val offset = snippet.indexOf(query, ignoreCase = true)
+    val text = buildAnnotatedString {
+        if (offset < 0) {
+            append(snippet)
+        } else {
+            append(snippet.substring(0, offset))
+            withStyle(SpanStyle(color = colors.text, fontWeight = FontWeight.SemiBold)) {
+                append(snippet.substring(offset, offset + query.length))
+            }
+            append(snippet.substring(offset + query.length))
+        }
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(if (Phone.isGroup(hit.address)) null else name, 40.dp, Modifier.padding(vertical = 8.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.padding(top = 8.dp, end = 16.dp)) {
+                Text(
+                    name,
+                    color = colors.text,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(Format.listDate(hit.date), color = colors.secondaryText, fontSize = 14.sp)
+            }
+            Text(
+                (if (hit.outgoing) "Vous : " else "").let { prefix -> buildAnnotatedString { append(prefix); append(text) } },
+                color = colors.secondaryText,
+                fontSize = 15.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 16.dp, bottom = 8.dp),
             )
             Hairline()
         }

@@ -23,6 +23,9 @@ object Notifications {
     private const val CHANNEL_MESSAGES = "messages_v2"
     private const val MMS_NOTIFICATION_ID = 1
     const val EXTRA_ADDRESS = "address"
+    const val ACTION_REPLY = "app.bulles.sms.REPLY"
+    const val ACTION_MARK_READ = "app.bulles.sms.MARK_READ"
+    const val KEY_REPLY = "reply"
     private const val ACCENT = 0xFF0A84FF.toInt()
 
     fun createChannel(context: Context) {
@@ -94,8 +97,45 @@ object Notifications {
             .setPublicVersion(publicVersion)
             .setContentIntent(open)
             .setAutoCancel(true)
+            .addAction(replyAction(context, address, key))
+            .addAction(markReadAction(context, address, key))
             .build()
         NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+    }
+
+    /** Réponse tapée directement dans la notification (téléphone déverrouillé obligatoire). */
+    private fun replyAction(context: Context, address: String, key: String): NotificationCompat.Action {
+        val intent = PendingIntent.getBroadcast(
+            context,
+            key.hashCode() * 31 + 1,
+            Intent(context, NotificationActionReceiver::class.java)
+                .setAction(ACTION_REPLY)
+                .putExtra(EXTRA_ADDRESS, address),
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val input = androidx.core.app.RemoteInput.Builder(KEY_REPLY).setLabel("Message").build()
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_message, "Répondre", intent)
+            .addRemoteInput(input)
+            .setAllowGeneratedReplies(false)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(false)
+            .setAuthenticationRequired(true)
+            .build()
+    }
+
+    private fun markReadAction(context: Context, address: String, key: String): NotificationCompat.Action {
+        val intent = PendingIntent.getBroadcast(
+            context,
+            key.hashCode() * 31 + 2,
+            Intent(context, NotificationActionReceiver::class.java)
+                .setAction(ACTION_MARK_READ)
+                .putExtra(EXTRA_ADDRESS, address),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_message, "Marquer comme lu", intent)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+            .setShowsUserInterface(false)
+            .build()
     }
 
     @SuppressLint("MissingPermission")

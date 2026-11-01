@@ -58,6 +58,10 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                     })
                 }
             }
+            // Un nouveau message reçu fait réapparaître une conversation archivée.
+            if (id != -1L && !outgoing) {
+                db.execSQL("UPDATE threads SET archived = 0 WHERE thread_key = ?", arrayOf(Phone.key(address)))
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -82,11 +86,13 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         val sql = """
             SELECT m.thread_key, m.address, m.body, m.date, m.outgoing,
                    (SELECT COUNT(*) FROM messages u WHERE u.thread_key = m.thread_key AND u.read = 0),
-                   EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.mime LIKE 'image/%')
+                   EXISTS (SELECT 1 FROM attachments a WHERE a.message_id = m.id AND a.mime LIKE 'image/%'),
+                   COALESCE(t.pinned, 0), COALESCE(t.archived, 0)
             FROM messages m
+            LEFT JOIN threads t ON t.thread_key = m.thread_key
             WHERE m.id = (SELECT x.id FROM messages x WHERE x.thread_key = m.thread_key
                           ORDER BY x.date DESC, x.id DESC LIMIT 1)
-            ORDER BY m.date DESC
+            ORDER BY COALESCE(t.pinned, 0) DESC, m.date DESC
         """.trimIndent()
         return db.query(sql, emptyArray<Any?>()).use { c ->
             buildList {
@@ -100,6 +106,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             lastOutgoing = c.getInt(4) == 1,
                             unread = c.getInt(5),
                             lastHasImage = c.getInt(6) == 1,
+                            pinned = c.getInt(7) == 1,
+                            archived = c.getInt(8) == 1,
                         )
                     )
                 }
@@ -141,6 +149,57 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                     )
                 }
             }
+        }
+
+    /** Messages dont le texte contient [query] (sans tenir compte des majuscules). */
+    fun search(query: String, limit: Int = 200): List<SearchHit> {
+        val q = query.trim()
+        if (q.length < 2) return emptyList()
+        val pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        return db.query(
+            "SELECT id, address, body, date, outgoing FROM messages WHERE body LIKE ? ESCAPE '\\' ORDER BY date DESC LIMIT $limit",
+            arrayOf(pattern)
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) add(SearchHit(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4) == 1))
+            }
+        }
+    }
+
+    @Synchronized
+    fun setPinned(threadKey: String, pinned: Boolean) = setThreadFlag(threadKey, "pinned", pinned)
+
+    @Synchronized
+    fun setArchived(threadKey: String, archived: Boolean) = setThreadFlag(threadKey, "archived", archived)
+
+    private fun setThreadFlag(threadKey: String, column: String, value: Boolean) {
+        db.execSQL("INSERT OR IGNORE INTO threads (thread_key) VALUES (?)", arrayOf(threadKey))
+        db.execSQL("UPDATE threads SET $column = ? WHERE thread_key = ?", arrayOf<Any>(if (value) 1 else 0, threadKey))
+        notifyChanged()
+    }
+
+    fun isBlocked(address: String): Boolean =
+        db.query("SELECT 1 FROM blocked WHERE key = ?", arrayOf(Phone.singleKey(address))).use { it.moveToFirst() }
+
+    @Synchronized
+    fun block(address: String) {
+        db.insert("blocked", SQLiteDatabase.CONFLICT_REPLACE, ContentValues().apply {
+            put("key", Phone.singleKey(address))
+            put("address", address)
+        })
+        notifyChanged()
+    }
+
+    @Synchronized
+    fun unblock(key: String) {
+        db.delete("blocked", "key = ?", arrayOf(key))
+        notifyChanged()
+    }
+
+    /** Numéros bloqués : (clé, numéro tel que saisi). */
+    fun blockedNumbers(): List<Pair<String, String>> =
+        db.query("SELECT key, address FROM blocked ORDER BY address", emptyArray<Any?>()).use { c ->
+            buildList { while (c.moveToNext()) add(c.getString(0) to c.getString(1)) }
         }
 
     fun attachmentData(id: Long): ByteArray? =
@@ -266,6 +325,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         db.delete("reactions", "message_id IN (SELECT id FROM messages WHERE thread_key = ?)", arrayOf(threadKey))
         db.delete("attachments", "message_id IN (SELECT id FROM messages WHERE thread_key = ?)", arrayOf(threadKey))
         db.delete("messages", "thread_key = ?", arrayOf(threadKey))
+        db.delete("threads", "thread_key = ?", arrayOf(threadKey))
         notifyChanged()
     }
 }

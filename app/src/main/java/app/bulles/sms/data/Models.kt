@@ -27,7 +27,12 @@ data class Conversation(
     val lastOutgoing: Boolean,
     val unread: Int,
     val lastHasImage: Boolean = false,
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
 )
+
+/** Résultat de la recherche dans le texte des messages. */
+data class SearchHit(val id: Long, val address: String, val body: String, val date: Long, val outgoing: Boolean)
 
 object Status {
     const val RECEIVED = 0

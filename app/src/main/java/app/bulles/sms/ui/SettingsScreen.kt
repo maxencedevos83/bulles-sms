@@ -22,6 +22,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -159,6 +161,47 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
                     color = colors.accent,
                     fontSize = 17.sp,
                 )
+            }
+        }
+
+        val repo = remember { BullesApp.repo(context) }
+        val version by repo.changes.collectAsState()
+        val blocked by produceState(initialValue = emptyList<Pair<String, String>>(), version) {
+            value = withContext(Dispatchers.IO) { repo.blockedNumbers() }
+        }
+        Section("Numéros bloqués") {
+            if (blocked.isEmpty()) {
+                Text(
+                    "Aucun. Pour bloquer, appuyez longuement sur une conversation.",
+                    color = colors.secondaryText,
+                    fontSize = 15.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                )
+            }
+            blocked.forEachIndexed { i, (key, number) ->
+                if (i > 0) Divider()
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        app.bulles.sms.data.Contacts.name(context, number) ?: number,
+                        color = colors.text,
+                        fontSize = 17.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "Débloquer",
+                        color = colors.accent,
+                        fontSize = 17.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { scope.launch(Dispatchers.IO) { repo.unblock(key) } }
+                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                    )
+                }
             }
         }
 

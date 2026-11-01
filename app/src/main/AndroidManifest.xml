@@ -87,6 +87,10 @@
             android:name=".mms.MmsStatusReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".sms.NotificationActionReceiver"
+            android:exported="false" />
+
         <!-- Fichiers échangés avec le service MMS du système (non exporté). -->
         <provider
             android:name="androidx.core.content.FileProvider"
