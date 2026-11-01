@@ -14,6 +14,9 @@ data class Message(
     val sender: String? = null,
     val attachments: List<Attachment> = emptyList(),
     val reactions: List<Reaction> = emptyList(),
+    /** Message cité (réponse à un message précis). */
+    val replyTo: Long? = null,
+    val replyBody: String? = null,
 )
 
 /** [mine] : réaction posée par moi. */
@@ -30,6 +33,20 @@ data class Conversation(
     val lastMime: String? = null,
     val pinned: Boolean = false,
     val archived: Boolean = false,
+    val muted: Boolean = false,
+    val groupName: String? = null,
+    val draft: String? = null,
+    val unknown: Boolean = false,
+)
+
+data class Reminder(val id: Long, val address: String, val messageId: Long, val at: Long)
+
+/** Réglages propres à une conversation. */
+data class ThreadInfo(
+    val draft: String? = null,
+    val muted: Boolean = false,
+    val name: String? = null,
+    val unknown: Boolean = false,
 )
 
 /** Résultat de la recherche dans le texte des messages. */

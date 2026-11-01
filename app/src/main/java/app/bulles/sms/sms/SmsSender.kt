@@ -15,7 +15,7 @@ object SmsSender {
 
     /** Enregistre le message (chiffré) puis l'envoie. À appeler hors du thread principal. */
     /** [store] = false pour un envoi technique (réaction) qui n'apparaît pas comme une bulle. */
-    fun send(context: Context, address: String, body: String, store: Boolean = true) {
+    fun send(context: Context, address: String, body: String, store: Boolean = true, replyTo: Long? = null, quote: String? = null) {
         val repo = BullesApp.repo(context)
         val id = if (store) {
             repo.insert(
@@ -25,6 +25,7 @@ object SmsSender {
                 outgoing = true,
                 status = Status.PENDING,
                 read = true,
+                replyTo = replyTo,
             )
         } else {
             // Identifiant négatif : les accusés d'envoi seront ignorés.
@@ -34,7 +35,9 @@ object SmsSender {
 
         try {
             val manager = smsManager(context)
-            val parts = manager.divideMessage(body)
+            // La citation n'est ajoutée qu'au texte envoyé : la bulle l'affiche à part.
+            val wire = if (quote != null) "$quote\n$body" else body
+            val parts = manager.divideMessage(wire)
             val sent = ArrayList<PendingIntent>()
             val delivered = ArrayList<PendingIntent?>()
             for (i in parts.indices) {
@@ -44,7 +47,7 @@ object SmsSender {
             if (parts.size > 1) {
                 manager.sendMultipartTextMessage(address, null, parts, sent, delivered)
             } else {
-                manager.sendTextMessage(address, null, body, sent[0], delivered[0])
+                manager.sendTextMessage(address, null, wire, sent[0], delivered[0])
             }
         } catch (e: Exception) {
             repo.updateStatus(id, Status.FAILED)

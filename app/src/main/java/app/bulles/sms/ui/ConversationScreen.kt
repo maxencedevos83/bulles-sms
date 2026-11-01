@@ -120,19 +120,37 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     val scope = rememberCoroutineScope()
     val threadKey = remember(address) { Phone.key(address) }
     val group = remember(address) { Phone.isGroup(address) }
-    val name = remember(address) {
-        if (group) Phone.split(address).joinToString(", ") { Contacts.name(context, it) ?: it }
+    val version by repo.changes.collectAsState()
+    val info by produceState(initialValue = app.bulles.sms.data.ThreadInfo(), version, threadKey) {
+        value = withContext(Dispatchers.IO) { repo.threadInfo(threadKey) }
+    }
+    val name = remember(address, info.name) {
+        if (group) info.name ?: Phone.split(address).joinToString(", ") { Contacts.name(context, it) ?: it }
         else Contacts.name(context, address)
     }
-
-    val version by repo.changes.collectAsState()
     val items by produceState(initialValue = emptyList<ChatItem>(), version, threadKey) {
         value = withContext(Dispatchers.IO) { buildItems(repo.messages(threadKey), group).asReversed() }
     }
     var draft by rememberSaveable(address) { mutableStateOf(initialDraft) }
     var images by remember(address) { mutableStateOf(emptyList<Uri>()) }
     var extras by remember(address) { mutableStateOf(emptyList<app.bulles.sms.data.NewAttachment>()) }
+    var replyTo by remember(address) { mutableStateOf<Message?>(null) }
     val listState = rememberLazyListState()
+
+    // Brouillon conservé (chiffré) quand on quitte la conversation, repris au retour.
+    val latestDraft = androidx.compose.runtime.rememberUpdatedState(draft)
+    LaunchedEffect(threadKey) {
+        if (draft.isEmpty()) {
+            val saved = withContext(Dispatchers.IO) { repo.threadInfo(threadKey).draft }
+            if (saved != null && draft.isEmpty()) draft = saved
+        }
+    }
+    DisposableEffect(threadKey) {
+        onDispose {
+            val text = latestDraft.value
+            Thread { runCatching { repo.setDraft(threadKey, text) } }.start()
+        }
+    }
 
     DisposableEffect(threadKey) {
         AppLock.visibleThreadKey = threadKey
@@ -148,7 +166,12 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     LaunchedEffect(items.size) { if (items.isNotEmpty()) listState.animateScrollToItem(0) }
 
     fun send(body: String, picked: List<Uri>, attached: List<app.bulles.sms.data.NewAttachment>) {
-        scope.launch(Dispatchers.IO) { Outbox.send(context, address, body, Outbox.prepareImages(context, picked) + attached) }
+        val quoted = replyTo
+        replyTo = null
+        scope.launch(Dispatchers.IO) {
+            Outbox.send(context, address, body, Outbox.prepareImages(context, picked) + attached, replyTo = quoted)
+            repo.setDraft(threadKey, null)
+        }
     }
 
     /** Appui long sur Envoyer : choix du jour puis de l'heure d'envoi. */
@@ -187,6 +210,15 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             .background(colors.background)
     ) {
         var participantsDialog by remember { mutableStateOf(false) }
+        var renameDialog by remember { mutableStateOf(false) }
+        val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+        ) { uri ->
+            if (uri != null) scope.launch(Dispatchers.IO) {
+                val bytes = app.bulles.sms.mms.Images.read(context, uri)?.let { app.bulles.sms.mms.Images.compress(it, 80 * 1024, 512) }
+                if (bytes != null) repo.setGroupPhoto(threadKey, bytes)
+            }
+        }
         fun openContact(number: String) {
             runCatching { context.startActivity(Contacts.openIntent(context, number)) }
         }
@@ -196,7 +228,38 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             group = group,
             onBack = onBack,
             onOpenContact = { if (group) participantsDialog = true else openContact(address) },
+            muted = info.muted,
+            onToggleMute = { scope.launch(Dispatchers.IO) { repo.setMuted(threadKey, !info.muted) } },
+            onRename = if (group) ({ renameDialog = true }) else null,
+            onPickPhoto = if (group) ({
+                photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) else null,
+            onRemovePhoto = if (group) ({ scope.launch(Dispatchers.IO) { repo.setGroupPhoto(threadKey, null) } }) else null,
         )
+        if (renameDialog) {
+            var text by remember { mutableStateOf(info.name.orEmpty()) }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { renameDialog = false },
+                title = { Text("Nom du groupe") },
+                text = {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        singleLine = true,
+                        placeholder = { Text("Ex. : Famille") },
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        renameDialog = false
+                        scope.launch(Dispatchers.IO) { repo.setGroupName(threadKey, text) }
+                    }) { Text("Enregistrer") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { renameDialog = false }) { Text("Annuler") }
+                },
+            )
+        }
         if (participantsDialog) {
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { participantsDialog = false },
@@ -260,9 +323,47 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                             canReact = true,
                             onSendNow = { scope.launch(Dispatchers.IO) { app.bulles.sms.sms.Scheduler.sendNow(context, item.message.id) } },
                             onReact = { emoji -> scope.launch(Dispatchers.IO) { Outbox.react(context, item.message, emoji) } },
+                            onReply = { replyTo = item.message },
+                            onRemind = { at -> scope.launch(Dispatchers.IO) { app.bulles.sms.sms.Reminders.add(context, address, item.message.id, at) } },
                         )
                     }
                 }
+            }
+        }
+        replyTo?.let { quoted ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(32.dp)
+                        .background(colors.accent, RoundedCornerShape(2.dp))
+                )
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Réponse à", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        quoted.body.ifBlank { "Pièce jointe" },
+                        color = colors.secondaryText,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    "✕",
+                    color = colors.secondaryText,
+                    fontSize = 18.sp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { replyTo = null }
+                        .padding(8.dp),
+                )
             }
         }
         ComposerBar(
@@ -296,8 +397,14 @@ private fun ConversationHeader(
     group: Boolean,
     onBack: () -> Unit,
     onOpenContact: () -> Unit,
+    muted: Boolean = false,
+    onToggleMute: () -> Unit = {},
+    onRename: (() -> Unit)? = null,
+    onPickPhoto: (() -> Unit)? = null,
+    onRemovePhoto: (() -> Unit)? = null,
 ) {
     val colors = Bulles.colors
+    var menu by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxWidth()
@@ -312,6 +419,33 @@ private fun ConversationHeader(
                     .clickable(onClick = onBack)
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) { BackChevron() }
+            Box(Modifier.align(Alignment.CenterEnd)) {
+                Text(
+                    "•••",
+                    color = colors.accent,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { menu = true }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(if (muted) "🔔  Réactiver les notifications" else "🔕  Mettre en sourdine") }, onClick = {
+                        menu = false
+                        onToggleMute()
+                    })
+                    onRename?.let { action ->
+                        DropdownMenuItem(text = { Text("✏️  Renommer le groupe") }, onClick = { menu = false; action() })
+                    }
+                    onPickPhoto?.let { action ->
+                        DropdownMenuItem(text = { Text("🖼  Photo du groupe") }, onClick = { menu = false; action() })
+                    }
+                    onRemovePhoto?.let { action ->
+                        DropdownMenuItem(text = { Text("Retirer la photo du groupe") }, onClick = { menu = false; action() })
+                    }
+                }
+            }
             Column(
                 Modifier
                     .align(Alignment.Center)
@@ -320,12 +454,13 @@ private fun ConversationHeader(
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Avatar(if (group) null else name, 44.dp)
+                Avatar(if (group) null else name, 44.dp, address = address)
                 Spacer(Modifier.height(3.dp))
                 Row(
                     Modifier.widthIn(max = 240.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (muted) Text("🔕 ", fontSize = 11.sp)
                     Text(
                         name ?: address,
                         color = colors.text,
@@ -353,7 +488,10 @@ private fun MessageBubble(
     canReact: Boolean,
     onReact: (String?) -> Unit,
     onSendNow: () -> Unit = {},
+    onReply: () -> Unit = {},
+    onRemind: (Long) -> Unit = {},
 ) {
+    var remindDialog by remember { mutableStateOf(false) }
     val colors = Bulles.colors
     val m = item.message
     val clipboard = LocalClipboardManager.current
@@ -386,6 +524,20 @@ private fun MessageBubble(
                 color = colors.secondaryText,
                 fontSize = 11.sp,
                 modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
+            )
+        }
+        if (m.replyTo != null) {
+            Text(
+                "↪ " + (m.replyBody?.ifBlank { "Pièce jointe" } ?: "Message supprimé"),
+                color = colors.secondaryText,
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .padding(bottom = 2.dp)
+                    .border(1.dp, colors.separator, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
         Box(Modifier.padding(top = if (m.reactions.isNotEmpty()) 16.dp else 0.dp)) {
@@ -465,6 +617,18 @@ private fun MessageBubble(
                     }
                 }
                 if (m.body.isNotEmpty()) {
+                    if (m.kind != Kind.MMS_PENDING && m.status != Status.SCHEDULED) {
+                        DropdownMenuItem(text = { Text("Répondre") }, onClick = {
+                            menu = false
+                            onReply()
+                        })
+                    }
+                    if (!m.outgoing) {
+                        DropdownMenuItem(text = { Text("Me le rappeler") }, onClick = {
+                            menu = false
+                            remindDialog = true
+                        })
+                    }
                     DropdownMenuItem(text = { Text("Copier") }, onClick = {
                         clipboard.setText(AnnotatedString(m.body))
                         menu = false
@@ -497,6 +661,34 @@ private fun MessageBubble(
             }
         }
         viewer?.let { id -> ImageViewer(id) { viewer = null } }
+        if (remindDialog) {
+            val choices = remember { reminderChoices() }
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { remindDialog = false },
+                title = { Text("Me rappeler de répondre") },
+                text = {
+                    Column {
+                        for ((label, at) in choices) {
+                            Text(
+                                label,
+                                color = colors.accent,
+                                fontSize = 17.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        remindDialog = false
+                                        onRemind(at)
+                                    }
+                                    .padding(vertical = 12.dp),
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { remindDialog = false }) { Text("Annuler") }
+                },
+            )
+        }
         if (item.showStatus && m.kind != Kind.MMS_PENDING) {
             val (label, color) = when (m.status) {
                 Status.PENDING -> "Envoi…" to colors.secondaryText
@@ -585,5 +777,22 @@ private fun ReactionBadge(reactions: List<app.bulles.sms.data.Reaction>, modifie
             Text(emoji, fontSize = 15.sp)
             if (list.size > 1) Text("${list.size}", fontSize = 11.sp, color = colors.secondaryText)
         }
+    }
+}
+
+/** Propositions de rappel : dans 1 h, ce soir 20 h, demain 9 h, dans une semaine. */
+private fun reminderChoices(): List<Pair<String, Long>> {
+    val now = java.util.Calendar.getInstance()
+    fun at(daysLater: Int, hour: Int) = (now.clone() as java.util.Calendar).apply {
+        add(java.util.Calendar.DAY_OF_YEAR, daysLater)
+        set(java.util.Calendar.HOUR_OF_DAY, hour)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+    }.timeInMillis
+    return buildList {
+        add("Dans 1 heure" to now.timeInMillis + 60 * 60_000L)
+        if (now.get(java.util.Calendar.HOUR_OF_DAY) < 19) add("Ce soir (20 h)" to at(0, 20))
+        add("Demain matin (9 h)" to at(1, 9))
+        add("Dans une semaine" to at(7, 9))
     }
 }

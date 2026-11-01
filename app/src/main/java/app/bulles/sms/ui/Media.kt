@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -36,6 +37,23 @@ fun rememberAttachmentImage(id: Long, maxSize: Int = 1080): State<ImageBitmap?> 
     val context = LocalContext.current
     return produceState<ImageBitmap?>(null, id, maxSize) {
         value = withContext(Dispatchers.IO) { BullesApp.repo(context).attachmentData(id)?.let { decode(it, maxSize) } }
+    }
+}
+
+/** Photo de groupe (choisie dans Bulles) ou photo du contact. */
+@Composable
+fun rememberAvatarPhoto(address: String): State<ImageBitmap?> {
+    val context = LocalContext.current
+    val version = BullesApp.repo(context).changes.collectAsState().value
+    return produceState<ImageBitmap?>(null, address, version) {
+        value = withContext(Dispatchers.IO) {
+            val bytes = if (app.bulles.sms.data.Phone.isGroup(address)) {
+                BullesApp.repo(context).groupPhoto(app.bulles.sms.data.Phone.key(address))
+            } else {
+                app.bulles.sms.data.Contacts.photo(context, address)
+            }
+            bytes?.let { decode(it, 256) }
+        }
     }
 }
 

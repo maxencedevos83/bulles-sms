@@ -37,7 +37,15 @@ object MmsSender {
      * Envoie un MMS (texte et/ou photos, un ou plusieurs destinataires). Les photos doivent
      * déjà être compressées. À appeler hors du thread principal.
      */
-    fun send(context: Context, addresses: String, body: String, images: List<NewAttachment>, store: Boolean = true) {
+    fun send(
+        context: Context,
+        addresses: String,
+        body: String,
+        images: List<NewAttachment>,
+        store: Boolean = true,
+        replyTo: Long? = null,
+        quote: String? = null,
+    ) {
         val repo = BullesApp.repo(context)
         // [store] = false : envoi technique (réaction dans un groupe) sans bulle affichée.
         val id = if (!store) -(System.currentTimeMillis() % 1_000_000_000L) - 2 else repo.insert(
@@ -49,6 +57,7 @@ object MmsSender {
             read = true,
             kind = Kind.MMS,
             attachments = images,
+            replyTo = replyTo,
         )
         if (id == -1L) return
 
@@ -58,8 +67,9 @@ object MmsSender {
                 val ext = MediaKind.extension(img.mime)
                 parts += Pdu.OutgoingPart(img.mime, "part$i.$ext", "part$i", img.data)
             }
-            if (body.isNotEmpty()) {
-                parts += Pdu.OutgoingPart("text/plain", "text0.txt", "text0", body.toByteArray(Charsets.UTF_8))
+            val wire = if (quote != null) "$quote\n$body" else body
+            if (wire.isNotEmpty()) {
+                parts += Pdu.OutgoingPart("text/plain", "text0.txt", "text0", wire.toByteArray(Charsets.UTF_8))
             }
             val transactionId = "T" + UUID.randomUUID().toString().replace("-", "").take(12)
             val pdu = Pdu.encodeSendRequest(Phone.split(addresses), parts, transactionId)

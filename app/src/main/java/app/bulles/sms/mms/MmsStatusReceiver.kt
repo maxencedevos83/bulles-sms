@@ -76,6 +76,7 @@ class MmsStatusReceiver : BroadcastReceiver() {
             attachments = content.images,
         )
         (pdu.transactionId ?: transactionId)?.let { MmsSender.sendNotifyResponse(context, it) }
+        app.bulles.sms.sms.UnknownFilter.apply(context, address)
         Notifications.showIncoming(context, address, content.preview, sender = pdu.from)
         return true
     }

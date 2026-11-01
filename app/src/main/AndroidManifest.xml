@@ -108,6 +108,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".sms.ReminderReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".sms.BootReceiver"
             android:exported="false">
             <intent-filter>

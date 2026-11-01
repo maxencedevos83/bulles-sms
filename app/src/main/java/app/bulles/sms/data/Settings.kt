@@ -33,6 +33,26 @@ class Settings(context: Context) {
         get() = prefs.getInt("sim_subscription_id", -1)
         set(value) = prefs.edit().putInt("sim_subscription_id", value).apply()
 
+    /** Range à part les messages des numéros absents des contacts. */
+    var filterUnknown: Boolean
+        get() = prefs.getBoolean("filter_unknown", false)
+        set(value) = prefs.edit().putBoolean("filter_unknown", value).apply()
+
+    /** 0 = comme le téléphone, 1 = clair, 2 = sombre. */
+    var theme: Int
+        get() = prefs.getInt("theme", 0)
+        set(value) = prefs.edit().putInt("theme", value).apply()
+
+    /** Couleur des bulles envoyées (index dans la palette). */
+    var bubbleColor: Int
+        get() = prefs.getInt("bubble_color", 0)
+        set(value) = prefs.edit().putInt("bubble_color", value).apply()
+
+    /** Taille du texte : 0 petit, 1 normal, 2 grand, 3 très grand. */
+    var textSize: Int
+        get() = prefs.getInt("text_size", 1)
+        set(value) = prefs.edit().putInt("text_size", value).apply()
+
     var sounds: Boolean
         get() = prefs.getBoolean("sounds", true)
         set(value) = prefs.edit().putBoolean("sounds", value).apply()

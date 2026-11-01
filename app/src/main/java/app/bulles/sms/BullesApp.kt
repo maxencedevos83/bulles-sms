@@ -21,6 +21,7 @@ class BullesApp : Application() {
         AppLock.init(this)
         app.bulles.sms.sms.Sounds.preload(this)
         app.bulles.sms.ui.MediaFiles.clear(this)
+        app.bulles.sms.ui.Appearance.load(this)
     }
 
     companion object {

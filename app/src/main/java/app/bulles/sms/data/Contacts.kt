@@ -18,7 +18,28 @@ object Contacts {
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
             PackageManager.PERMISSION_GRANTED
 
-    fun clearCache() = cache.clear()
+    fun clearCache() {
+        cache.clear()
+        photos.clear()
+    }
+
+    private val photos = ConcurrentHashMap<String, ByteArray>()
+
+    /** Miniature de la photo du contact (lue localement dans le carnet d'adresses). */
+    fun photo(context: Context, address: String): ByteArray? {
+        if (address.isBlank() || !hasPermission(context)) return null
+        val cached = photos.getOrPut(Phone.singleKey(address)) {
+            try {
+                val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(address))
+                val thumb = context.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                thumb?.let { t -> context.contentResolver.openInputStream(Uri.parse(t))?.use { it.readBytes() } }
+            } catch (e: Exception) {
+                null
+            } ?: ByteArray(0)
+        }
+        return cached.takeIf { it.isNotEmpty() }
+    }
 
     fun name(context: Context, address: String): String? {
         if (address.isBlank() || !hasPermission(context)) return null

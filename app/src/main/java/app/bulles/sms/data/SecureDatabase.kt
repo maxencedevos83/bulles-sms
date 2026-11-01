@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 /** Base SQLCipher (AES-256) : les messages ne sont jamais stockés en clair sur le disque. */
 object SecureDatabase {
     private const val NAME = "bulles.db"
-    private const val VERSION = 4
+    private const val VERSION = 5
 
     fun open(context: Context): SupportSQLiteDatabase {
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -36,12 +36,14 @@ object SecureDatabase {
                     upgradeToV2(db)
                     upgradeToV3(db)
                     upgradeToV4(db)
+                    upgradeToV5(db)
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
                     if (oldVersion < 2) upgradeToV2(db)
                     if (oldVersion < 3) upgradeToV3(db)
                     if (oldVersion < 4) upgradeToV4(db)
+                    if (oldVersion < 5) upgradeToV5(db)
                 }
             })
             .build()
@@ -88,5 +90,18 @@ object SecureDatabase {
             "CREATE TABLE threads (thread_key TEXT PRIMARY KEY, pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)"
         )
         db.execSQL("CREATE TABLE blocked (key TEXT PRIMARY KEY, address TEXT NOT NULL)")
+    }
+
+    /** Citations, brouillons, sourdine, nom et photo de groupe, expéditeurs inconnus, rappels. */
+    private fun upgradeToV5(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN reply_to INTEGER")
+        db.execSQL("ALTER TABLE threads ADD COLUMN draft TEXT")
+        db.execSQL("ALTER TABLE threads ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE threads ADD COLUMN name TEXT")
+        db.execSQL("ALTER TABLE threads ADD COLUMN photo BLOB")
+        db.execSQL("ALTER TABLE threads ADD COLUMN unknown INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, message_id INTEGER NOT NULL, at INTEGER NOT NULL)"
+        )
     }
 }

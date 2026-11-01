@@ -44,6 +44,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     status = Status.RECEIVED,
                     read = false,
                 )
+                UnknownFilter.apply(context, address)
                 Notifications.showIncoming(context, address, body)
             } finally {
                 pending.finish()

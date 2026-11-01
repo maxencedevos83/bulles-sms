@@ -59,10 +59,15 @@ object Notifications {
             return
         }
 
+        val info = runCatching { app.bulles.sms.BullesApp.repo(context).threadInfo(key) }.getOrNull()
+        // Conversation en sourdine ou expéditeur inconnu filtré : pas de notification.
+        if (info != null && (info.muted || info.unknown)) return
+
         val hide = Settings(context).hideNotificationContent
         val group = Phone.isGroup(address)
         val title = when {
             hide -> "Nouveau message"
+            group && info?.name != null -> info.name
             group -> Phone.split(address).joinToString(", ") { Contacts.name(context, it) ?: it }
             else -> Contacts.name(context, address) ?: address
         }
@@ -166,6 +171,38 @@ object Notifications {
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(context).notify(key.hashCode(), notification)
+    }
+
+    /** Rappel « répondre plus tard » posé sur un message. */
+    @SuppressLint("MissingPermission")
+    fun showReminder(context: Context, reminderId: Long, address: String, body: String) {
+        if (!canNotify(context)) return
+        val key = Phone.key(address)
+        val hide = Settings(context).hideNotificationContent
+        val who = Contacts.name(context, address) ?: address
+        val quoted = if (body.length > 80) body.take(80) + "…" else body
+        val notification = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_message)
+            .setColor(ACCENT)
+            .setContentTitle(if (hide) "Rappel" else "Rappel : répondre à $who")
+            .setContentText(if (hide) "Ouvrez Bulles pour le voir" else quoted)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(if (hide) "Ouvrez Bulles pour le voir" else quoted))
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    context,
+                    key.hashCode(),
+                    Intent(context, MainActivity::class.java)
+                        .putExtra(EXTRA_ADDRESS, address)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+            )
+            .setAutoCancel(true)
+            .addAction(replyAction(context, address, key))
+            .build()
+        NotificationManagerCompat.from(context).notify(("reminder$reminderId").hashCode(), notification)
     }
 
     @SuppressLint("MissingPermission")

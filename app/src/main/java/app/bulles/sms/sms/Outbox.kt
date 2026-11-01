@@ -12,12 +12,27 @@ import app.bulles.sms.mms.MmsSender
 
 /** Choisit SMS ou MMS : MMS dès qu'il y a une photo ou plusieurs destinataires. */
 object Outbox {
-    fun send(context: Context, addresses: String, body: String, images: List<NewAttachment> = emptyList()) {
+    fun send(
+        context: Context,
+        addresses: String,
+        body: String,
+        images: List<NewAttachment> = emptyList(),
+        replyTo: Message? = null,
+    ) {
+        val quote = replyTo?.let { quoteLine(it) }
         if (images.isEmpty() && !Phone.isGroup(addresses)) {
-            SmsSender.send(context, addresses, body)
+            SmsSender.send(context, addresses, body, replyTo = replyTo?.id, quote = quote)
         } else {
-            MmsSender.send(context, addresses, body, images)
+            MmsSender.send(context, addresses, body, images, replyTo = replyTo?.id, quote = quote)
         }
+    }
+
+    /** Ligne de citation lisible par tous les téléphones : ↪ « début du message ». */
+    fun quoteLine(message: Message): String {
+        val text = message.body.ifBlank { if (message.attachments.isNotEmpty()) "Photo" else "" }
+            .replace('\n', ' ')
+        val short = if (text.length > 60) text.take(60).trimEnd() + "…" else text
+        return "↪ « $short »"
     }
 
     /** Ma réaction : affichée tout de suite, et envoyée par SMS sous forme de texte lisible. */

@@ -31,6 +31,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         attachments: List<NewAttachment> = emptyList(),
         mmsUrl: String? = null,
         mmsTransactionId: String? = null,
+        replyTo: Long? = null,
     ): Long {
         val values = ContentValues().apply {
             put("thread_key", Phone.key(address))
@@ -44,6 +45,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             put("sender", sender)
             put("mms_url", mmsUrl)
             put("mms_txid", mmsTransactionId)
+            put("reply_to", replyTo)
         }
         db.beginTransaction()
         val id: Long
@@ -61,6 +63,10 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             // Un nouveau message reçu fait réapparaître une conversation archivée.
             if (id != -1L && !outgoing) {
                 db.execSQL("UPDATE threads SET archived = 0 WHERE thread_key = ?", arrayOf(Phone.key(address)))
+            }
+            // Répondre à un expéditeur inconnu l'accepte.
+            if (id != -1L && outgoing) {
+                db.execSQL("UPDATE threads SET unknown = 0 WHERE thread_key = ?", arrayOf(Phone.key(address)))
             }
             db.setTransactionSuccessful()
         } finally {
@@ -87,7 +93,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             SELECT m.thread_key, m.address, m.body, m.date, m.outgoing,
                    (SELECT COUNT(*) FROM messages u WHERE u.thread_key = m.thread_key AND u.read = 0),
                    (SELECT a.mime FROM attachments a WHERE a.message_id = m.id ORDER BY a.id LIMIT 1),
-                   COALESCE(t.pinned, 0), COALESCE(t.archived, 0)
+                   COALESCE(t.pinned, 0), COALESCE(t.archived, 0),
+                   COALESCE(t.muted, 0), t.name, t.draft, COALESCE(t.unknown, 0)
             FROM messages m
             LEFT JOIN threads t ON t.thread_key = m.thread_key
             WHERE m.id = (SELECT x.id FROM messages x WHERE x.thread_key = m.thread_key
@@ -109,6 +116,10 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             lastMime = c.getString(6),
                             pinned = c.getInt(7) == 1,
                             archived = c.getInt(8) == 1,
+                            muted = c.getInt(9) == 1,
+                            groupName = c.getString(10),
+                            draft = c.getString(11),
+                            unknown = c.getInt(12) == 1,
                         )
                     )
                 }
@@ -131,7 +142,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             """
             SELECT m.id, m.address, m.body, m.date, m.outgoing, m.status, m.read, m.kind, m.sender,
                    (SELECT group_concat(a.id || ':' || a.mime, '|') FROM attachments a WHERE a.message_id = m.id),
-                   (SELECT group_concat((CASE WHEN r.sender = '' THEN '1' ELSE '0' END) || r.emoji, '|') FROM reactions r WHERE r.message_id = m.id)
+                   (SELECT group_concat((CASE WHEN r.sender = '' THEN '1' ELSE '0' END) || r.emoji, '|') FROM reactions r WHERE r.message_id = m.id),
+                   m.reply_to, (SELECT q.body FROM messages q WHERE q.id = m.reply_to)
             FROM messages m WHERE $where ORDER BY m.date ASC, m.id ASC
             """.trimIndent(),
             args
@@ -156,6 +168,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             attachments = attachments,
                             reactions = c.getString(10).orEmpty().split('|').filter { it.length > 1 }
                                 .map { Reaction(it.substring(1), it[0] == '1') },
+                            replyTo = if (c.isNull(11)) null else c.getLong(11),
+                            replyBody = c.getString(12),
                         )
                     )
                 }
@@ -183,10 +197,67 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
     @Synchronized
     fun setArchived(threadKey: String, archived: Boolean) = setThreadFlag(threadKey, "archived", archived)
 
-    private fun setThreadFlag(threadKey: String, column: String, value: Boolean) {
+    private fun setThreadFlag(threadKey: String, column: String, value: Boolean) =
+        setThreadValue(threadKey, column, if (value) 1 else 0)
+
+    private fun setThreadValue(threadKey: String, column: String, value: Any?, notify: Boolean = true) {
         db.execSQL("INSERT OR IGNORE INTO threads (thread_key) VALUES (?)", arrayOf(threadKey))
-        db.execSQL("UPDATE threads SET $column = ? WHERE thread_key = ?", arrayOf<Any>(if (value) 1 else 0, threadKey))
-        notifyChanged()
+        db.execSQL("UPDATE threads SET $column = ? WHERE thread_key = ?", arrayOf(value, threadKey))
+        if (notify) notifyChanged()
+    }
+
+    @Synchronized
+    fun setMuted(threadKey: String, muted: Boolean) = setThreadFlag(threadKey, "muted", muted)
+
+    @Synchronized
+    fun setUnknown(threadKey: String, unknown: Boolean) = setThreadFlag(threadKey, "unknown", unknown)
+
+    @Synchronized
+    fun setDraft(threadKey: String, draft: String?) {
+        val current = threadInfo(threadKey).draft
+        val value = draft?.takeIf { it.isNotBlank() }
+        if (current != value) setThreadValue(threadKey, "draft", value)
+    }
+
+    @Synchronized
+    fun setGroupName(threadKey: String, name: String?) = setThreadValue(threadKey, "name", name?.trim()?.takeIf { it.isNotEmpty() })
+
+    @Synchronized
+    fun setGroupPhoto(threadKey: String, photo: ByteArray?) = setThreadValue(threadKey, "photo", photo)
+
+    fun groupPhoto(threadKey: String): ByteArray? =
+        db.query("SELECT photo FROM threads WHERE thread_key = ?", arrayOf(threadKey)).use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getBlob(0) else null
+        }
+
+    fun threadInfo(threadKey: String): ThreadInfo =
+        db.query("SELECT draft, muted, name, unknown FROM threads WHERE thread_key = ?", arrayOf(threadKey)).use { c ->
+            if (c.moveToFirst()) ThreadInfo(c.getString(0), c.getInt(1) == 1, c.getString(2), c.getInt(3) == 1) else ThreadInfo()
+        }
+
+    /** Vrai si j'ai déjà écrit dans cette conversation (l'expéditeur n'est donc pas un inconnu). */
+    fun hasOutgoing(threadKey: String): Boolean =
+        db.query("SELECT 1 FROM messages WHERE thread_key = ? AND outgoing = 1 LIMIT 1", arrayOf(threadKey)).use { it.moveToFirst() }
+
+    @Synchronized
+    fun addReminder(address: String, messageId: Long, at: Long): Long =
+        db.insert("reminders", SQLiteDatabase.CONFLICT_NONE, ContentValues().apply {
+            put("address", address)
+            put("message_id", messageId)
+            put("at", at)
+        })
+
+    /** Rappels en attente : (id, adresse, id du message, heure). */
+    fun reminders(): List<Reminder> =
+        db.query("SELECT id, address, message_id, at FROM reminders", emptyArray<Any?>()).use { c ->
+            buildList { while (c.moveToNext()) add(Reminder(c.getLong(0), c.getString(1), c.getLong(2), c.getLong(3))) }
+        }
+
+    fun reminder(id: Long): Reminder? = reminders().firstOrNull { it.id == id }
+
+    @Synchronized
+    fun deleteReminder(id: Long) {
+        db.delete("reminders", "id = ?", arrayOf(id))
     }
 
     fun isBlocked(address: String): Boolean =

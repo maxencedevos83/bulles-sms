@@ -85,7 +85,7 @@ fun ConversationListScreen(
         value = withContext(Dispatchers.IO) {
             repo.conversations().map { c ->
                 val name = if (Phone.isGroup(c.address)) {
-                    Phone.split(c.address).joinToString(", ") { Contacts.name(context, it) ?: it }
+                    c.groupName ?: Phone.split(c.address).joinToString(", ") { Contacts.name(context, it) ?: it }
                 } else {
                     Contacts.name(context, c.address)
                 }
@@ -94,15 +94,23 @@ fun ConversationListScreen(
         }
     }
     var query by rememberSaveable { mutableStateOf("") }
-    var showArchived by rememberSaveable { mutableStateOf(false) }
+    // 0 = boîte de réception, 1 = archivées, 2 = expéditeurs inconnus
+    var folder by rememberSaveable { mutableStateOf(0) }
+    val showArchived = folder != 0
     val scope = rememberCoroutineScope()
     var toDelete by remember { mutableStateOf<ConversationRow?>(null) }
     var actions by remember { mutableStateOf<ConversationRow?>(null) }
-    BackHandler(enabled = showArchived) { showArchived = false }
+    BackHandler(enabled = showArchived) { folder = 0 }
 
     val searching = query.isNotBlank()
     val filtered = if (!searching) {
-        rows.filter { it.conversation.archived == showArchived }
+        rows.filter { r ->
+            when (folder) {
+                1 -> r.conversation.archived
+                2 -> r.conversation.unknown && !r.conversation.archived
+                else -> !r.conversation.archived && !r.conversation.unknown
+            }
+        }
     } else {
         rows.filter { row ->
             row.name?.contains(query, ignoreCase = true) == true ||
@@ -110,6 +118,8 @@ fun ConversationListScreen(
         }
     }
     val archivedCount = rows.count { it.conversation.archived }
+    val unknownCount = rows.count { it.conversation.unknown && !it.conversation.archived }
+    val unknownUnread = rows.count { it.conversation.unknown && !it.conversation.archived && it.conversation.unread > 0 }
     val names = remember(rows) { rows.associate { it.conversation.key to (it.name ?: it.conversation.address) } }
     val hits by produceState(initialValue = emptyList<SearchHit>(), query, version) {
         value = if (query.trim().length < 2) emptyList() else withContext(Dispatchers.IO) { repo.search(query) }
@@ -135,7 +145,7 @@ fun ConversationListScreen(
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable { showArchived = false }
+                        .clickable { folder = 0 }
                         .padding(horizontal = 10.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -157,7 +167,11 @@ fun ConversationListScreen(
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Text(
-                    if (showArchived) "Archivées" else "Messages",
+                    when (folder) {
+                        1 -> "Archivées"
+                        2 -> "Inconnus"
+                        else -> "Messages"
+                    },
                     color = colors.text,
                     fontSize = 34.sp,
                     fontWeight = FontWeight.Bold,
@@ -179,7 +193,8 @@ fun ConversationListScreen(
                     Text(
                         when {
                             importing -> ""
-                            showArchived && !searching -> "Aucune conversation archivée"
+                            folder == 1 && !searching -> "Aucune conversation archivée"
+                            folder == 2 && !searching -> "Aucun message d'expéditeur inconnu"
                             !searching -> "Aucune conversation"
                             else -> "Aucun résultat"
                         },
@@ -206,12 +221,28 @@ fun ConversationListScreen(
                     )
                 }
             }
-            if (!searching && !showArchived && archivedCount > 0) {
+            if (!searching && folder == 0 && unknownCount > 0) {
+                item("unknown") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { folder = 2 }
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Expéditeurs inconnus", color = colors.accent, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text(if (unknownUnread > 0) "$unknownUnread non lus" else "$unknownCount", color = colors.secondaryText, fontSize = 17.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Chevron()
+                    }
+                }
+            }
+            if (!searching && folder == 0 && archivedCount > 0) {
                 item("archived") {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable { showArchived = true }
+                            .clickable { folder = 1 }
                             .padding(horizontal = 20.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -250,6 +281,12 @@ fun ConversationListScreen(
                         scope.launch(Dispatchers.IO) { repo.setPinned(c.key, !c.pinned) }
                     })
                     add(Action(if (c.archived) "Désarchiver" else "Archiver") { archive(row) })
+                    if (c.unknown) {
+                        add(Action("Accepter cet expéditeur") { scope.launch(Dispatchers.IO) { repo.setUnknown(c.key, false) } })
+                    }
+                    add(Action(if (c.muted) "Réactiver les notifications" else "Mettre en sourdine") {
+                        scope.launch(Dispatchers.IO) { repo.setMuted(c.key, !c.muted) }
+                    })
                     if (c.unread > 0) {
                         add(Action("Marquer comme lu") { scope.launch(Dispatchers.IO) { repo.markRead(c.key) } })
                     }
@@ -351,7 +388,7 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                 )
             }
         }
-        Avatar(if (row.group) null else row.name, 46.dp, Modifier.padding(vertical = 10.dp))
+        Avatar(if (row.group) null else row.name, 46.dp, Modifier.padding(vertical = 10.dp), address = c.address)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(
@@ -368,11 +405,25 @@ private fun ConversationItem(row: ConversationRow, onClick: () -> Unit, onLongCl
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (c.muted) Text("🔕", fontSize = 12.sp)
                 if (c.pinned) Text("📌", fontSize = 12.sp)
                 Text(Format.listDate(c.lastDate), color = colors.secondaryText, fontSize = 15.sp)
                 Chevron()
             }
-            Text(
+            if (c.draft != null) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = colors.danger)) { append("Brouillon : ") }
+                        append(c.draft)
+                    },
+                    color = colors.secondaryText,
+                    fontSize = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.padding(end = 16.dp, top = 1.dp, bottom = 10.dp),
+                )
+            } else Text(
                 (if (c.lastOutgoing) "Vous : " else "") + c.lastBody.ifBlank { c.lastMime?.let(app.bulles.sms.mms.MediaKind::label) ?: "MMS" },
                 color = colors.secondaryText,
                 fontSize = 15.sp,
@@ -467,7 +518,7 @@ private fun SearchHitItem(hit: SearchHit, name: String, query: String, onClick: 
             .padding(start = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(if (Phone.isGroup(hit.address)) null else name, 40.dp, Modifier.padding(vertical = 8.dp))
+        Avatar(if (Phone.isGroup(hit.address)) null else name, 40.dp, Modifier.padding(vertical = 8.dp), address = hit.address)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(Modifier.padding(top = 8.dp, end = 16.dp)) {

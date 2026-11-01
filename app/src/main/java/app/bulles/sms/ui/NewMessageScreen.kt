@@ -258,7 +258,7 @@ fun NewMessageScreen(
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(s.name, 40.dp)
+                    Avatar(s.name, 40.dp, address = s.number)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(s.name, color = colors.text, fontSize = 17.sp, maxLines = 1)

@@ -97,6 +97,7 @@ class BootReceiver : BroadcastReceiver() {
         thread {
             try {
                 Scheduler.restore(context)
+                Reminders.restore(context)
             } finally {
                 pending.finish()
             }

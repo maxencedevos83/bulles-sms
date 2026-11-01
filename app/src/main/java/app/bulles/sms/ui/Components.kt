@@ -53,8 +53,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun Avatar(name: String?, size: Dp, modifier: Modifier = Modifier) {
+fun Avatar(name: String?, size: Dp, modifier: Modifier = Modifier, address: String? = null) {
     val initials = name?.takeIf { n -> n.firstOrNull()?.isLetter() == true }?.let(Format::initials)
+    val photo = address?.let { rememberAvatarPhoto(it) }?.value
     Box(
         modifier = modifier
             .size(size)
@@ -62,7 +63,9 @@ fun Avatar(name: String?, size: Dp, modifier: Modifier = Modifier) {
             .background(Bulles.colors.avatar),
         contentAlignment = Alignment.Center,
     ) {
-        if (initials.isNullOrEmpty()) {
+        if (photo != null) {
+            Image(photo, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else if (initials.isNullOrEmpty()) {
             Icon(
                 Icons.Filled.Person,
                 contentDescription = null,
@@ -315,6 +318,7 @@ fun ComposerBar(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                SimChip()
                 if (canSend) {
                     SendButton(enabled = enabled, onClick = onSend, onLongClick = onSchedule)
                 }
@@ -324,6 +328,46 @@ fun ComposerBar(
 }
 
 private const val MAX_IMAGES = 5
+
+/** Pastille « SIM 1 / SIM 2 » à côté du bouton d'envoi (téléphones double SIM uniquement). */
+@Composable
+fun SimChip() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val cards = androidx.compose.runtime.remember { app.bulles.sms.sms.Sim.cards(context) }
+    if (cards.size < 2) return
+    val settings = androidx.compose.runtime.remember { app.bulles.sms.data.Settings(context) }
+    var chosen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(settings.simSubscriptionId) }
+    var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val colors = Bulles.colors
+    val current = cards.indexOfFirst { it.subscriptionId == chosen }
+    Box {
+        Text(
+            if (current >= 0) "SIM ${current + 1}" else "SIM",
+            color = colors.accent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier
+                .padding(bottom = 4.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, colors.accent, RoundedCornerShape(10.dp))
+                .clickable { menu = true }
+                .padding(horizontal = 7.dp, vertical = 3.dp),
+        )
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            val options = listOf(-1 to "Automatique") + cards.map { it.subscriptionId to it.label }
+            for ((id, label) in options) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text((if (id == chosen) "✓  " else "     ") + label) },
+                    onClick = {
+                        settings.simSubscriptionId = id
+                        chosen = id
+                        menu = false
+                    },
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun Hairline(modifier: Modifier = Modifier) {

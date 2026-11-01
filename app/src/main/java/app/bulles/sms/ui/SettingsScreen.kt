@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -60,6 +61,7 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
     var blockScreenshots by remember { mutableStateOf(settings.blockScreenshots) }
     var importing by remember { mutableStateOf(false) }
     var sounds by remember { mutableStateOf(settings.sounds) }
+    var filterUnknown by remember { mutableStateOf(settings.filterUnknown) }
 
     Column(
         Modifier
@@ -106,10 +108,50 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
                 hideContent = it
             }
             Divider()
+            SwitchRow("Ranger à part les messages des inconnus (sans notification)", filterUnknown) {
+                settings.filterUnknown = it
+                filterUnknown = it
+            }
+            Divider()
             SwitchRow("Bloquer les captures d'écran", blockScreenshots) {
                 settings.blockScreenshots = it
                 blockScreenshots = it
                 onScreenshotSettingChanged()
+            }
+        }
+
+        Section("Apparence") {
+            ChoiceRow("Thème", listOf("Auto", "Clair", "Sombre"), Appearance.theme) {
+                settings.theme = it
+                Appearance.theme = it
+            }
+            Divider()
+            ChoiceRow("Texte", Appearance.textScales.map { it.first }, Appearance.textSize) {
+                settings.textSize = it
+                Appearance.textSize = it
+            }
+            Divider()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text("Couleur des bulles", color = colors.text, fontSize = 17.sp)
+                Spacer(Modifier.height(8.dp))
+                Row {
+                    Appearance.palette.forEachIndexed { i, (label, top, bottom) ->
+                        Box(
+                            Modifier
+                                .padding(end = 10.dp)
+                                .size(34.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(top, bottom)))
+                                .clickable {
+                                    settings.bubbleColor = i
+                                    Appearance.bubbleColor = i
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (Appearance.bubbleColor == i) Text("✓", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 
@@ -319,6 +361,37 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
                 uncheckedBorderColor = Color.Transparent,
             ),
         )
+    }
+}
+
+/** Choix segmenté (Auto / Clair / Sombre…). */
+@Composable
+private fun ChoiceRow(label: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val colors = Bulles.colors
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(label, color = colors.text, fontSize = 17.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(9.dp))
+                .background(colors.field)
+                .padding(2.dp)
+        ) {
+            options.forEachIndexed { i, option ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (i == selected) colors.card else Color.Transparent)
+                        .clickable { onSelect(i) }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(option, color = colors.text, fontSize = 14.sp, fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
