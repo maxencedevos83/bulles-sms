@@ -32,6 +32,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         mmsUrl: String? = null,
         mmsTransactionId: String? = null,
         replyTo: Long? = null,
+        subId: Int? = null,
     ): Long {
         val values = ContentValues().apply {
             put("thread_key", Phone.key(address))
@@ -46,6 +47,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             put("mms_url", mmsUrl)
             put("mms_txid", mmsTransactionId)
             put("reply_to", replyTo)
+            put("sub_id", subId)
         }
         db.beginTransaction()
         val id: Long
@@ -94,7 +96,9 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                    (SELECT COUNT(*) FROM messages u WHERE u.thread_key = m.thread_key AND u.read = 0),
                    (SELECT a.mime FROM attachments a WHERE a.message_id = m.id ORDER BY a.id LIMIT 1),
                    COALESCE(t.pinned, 0), COALESCE(t.archived, 0),
-                   COALESCE(t.muted, 0), t.name, t.draft, COALESCE(t.unknown, 0)
+                   COALESCE(t.muted, 0), t.name, t.draft, COALESCE(t.unknown, 0),
+                   (SELECT s.sub_id FROM messages s WHERE s.thread_key = m.thread_key AND s.sub_id IS NOT NULL
+                    ORDER BY s.date DESC LIMIT 1)
             FROM messages m
             LEFT JOIN threads t ON t.thread_key = m.thread_key
             WHERE m.id = (SELECT x.id FROM messages x WHERE x.thread_key = m.thread_key
@@ -120,6 +124,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             groupName = c.getString(10),
                             draft = c.getString(11),
                             unknown = c.getInt(12) == 1,
+                            subId = if (c.isNull(13)) null else c.getInt(13),
                         )
                     )
                 }
@@ -204,6 +209,31 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         db.execSQL("INSERT OR IGNORE INTO threads (thread_key) VALUES (?)", arrayOf(threadKey))
         db.execSQL("UPDATE threads SET $column = ? WHERE thread_key = ?", arrayOf(value, threadKey))
         if (notify) notifyChanged()
+    }
+
+    /** SIM de la conversation : celle de son dernier message dont la SIM est connue. */
+    fun lastSubId(threadKey: String): Int? =
+        db.query(
+            "SELECT sub_id FROM messages WHERE thread_key = ? AND sub_id IS NOT NULL ORDER BY date DESC LIMIT 1",
+            arrayOf(threadKey)
+        ).use { if (it.moveToFirst()) it.getInt(0) else null }
+
+    fun subIdOf(messageId: Long): Int? =
+        db.query("SELECT sub_id FROM messages WHERE id = ?", arrayOf(messageId)).use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getInt(0) else null
+        }
+
+    /** Complète la SIM d'un message déjà importé (sans toucher au reste). */
+    fun fillSubId(address: String, date: Long, subId: Int) {
+        db.execSQL(
+            "UPDATE messages SET sub_id = ? WHERE thread_key = ? AND date = ? AND sub_id IS NULL",
+            arrayOf<Any>(subId, Phone.key(address), date)
+        )
+    }
+
+    /** MMS : la date (à la seconde) suffit pour les retrouver. */
+    fun fillSubIdByDate(date: Long, subId: Int) {
+        db.execSQL("UPDATE messages SET sub_id = ? WHERE date = ? AND kind = ? AND sub_id IS NULL", arrayOf<Any>(subId, date, Kind.MMS))
     }
 
     @Synchronized

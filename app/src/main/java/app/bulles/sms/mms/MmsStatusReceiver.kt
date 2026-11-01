@@ -56,6 +56,7 @@ class MmsStatusReceiver : BroadcastReceiver() {
         val address = Phone.join(participants)
         if (address.isEmpty()) return false
 
+        val subId = repo.subIdOf(pendingId)
         repo.deleteMessage(pendingId)
         val reaction = if (content.images.isEmpty()) Reactions.parse(content.text) else null
         val target = reaction?.let { repo.applyReaction(Phone.key(address), pdu.from ?: address, it) }
@@ -74,6 +75,7 @@ class MmsStatusReceiver : BroadcastReceiver() {
             kind = Kind.MMS,
             sender = pdu.from,
             attachments = content.images,
+            subId = subId,
         )
         (pdu.transactionId ?: transactionId)?.let { MmsSender.sendNotifyResponse(context, it) }
         app.bulles.sms.sms.UnknownFilter.apply(context, address)

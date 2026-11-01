@@ -36,6 +36,44 @@ object SystemImport {
         }
     }
 
+    /**
+     * Messages importés avant la gestion des onglets SIM : on retrouve leur SIM dans le
+     * stockage système, sans rien réimporter (un message supprimé dans Bulles ne revient pas).
+     */
+    fun backfillSims(context: Context, repo: MessageRepository) {
+        repo.inTransaction {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.DATE, Telephony.Sms.SUBSCRIPTION_ID),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val address = c.getString(0) ?: continue
+                    if (c.isNull(2) || c.getInt(2) < 0) continue
+                    repo.fillSubId(address, c.getLong(1), c.getInt(2))
+                }
+            }
+        }
+        runCatching {
+            val rows = ArrayList<Triple<Long, Long, Int>>()
+            context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.SUBSCRIPTION_ID),
+                null, null, null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.isNull(2) || c.getInt(2) < 0) continue
+                    rows += Triple(c.getLong(0), c.getLong(1) * 1000, c.getInt(2))
+                }
+            }
+            repo.inTransaction {
+                for ((id, date, sub) in rows) {
+                    repo.fillSubIdByDate(date, sub)
+                }
+            }
+        }
+    }
+
     private fun importSms(context: Context, repo: MessageRepository): Int {
         val projection = arrayOf(
             Telephony.Sms.ADDRESS,
@@ -43,6 +81,7 @@ object SystemImport {
             Telephony.Sms.DATE,
             Telephony.Sms.TYPE,
             Telephony.Sms.READ,
+            Telephony.Sms.SUBSCRIPTION_ID,
         )
         val cursor = context.contentResolver.query(
             Telephony.Sms.CONTENT_URI, projection, null, null, "${Telephony.Sms.DATE} ASC"
@@ -70,6 +109,7 @@ object SystemImport {
                         status = if (outgoing) Status.SENT else Status.RECEIVED,
                         read = outgoing || c.getInt(4) == 1,
                         notify = false,
+                        subId = if (c.isNull(5)) null else c.getInt(5).takeIf { it >= 0 },
                     )
                     if (id != -1L) count++
                 }
@@ -78,13 +118,13 @@ object SystemImport {
         return count
     }
 
-    private class MmsRow(val id: Long, val date: Long, val outgoing: Boolean, val read: Boolean, val subject: String?)
+    private class MmsRow(val id: Long, val date: Long, val outgoing: Boolean, val read: Boolean, val subject: String?, val subId: Int?)
 
     private fun importMms(context: Context, repo: MessageRepository): Int {
         val rows = ArrayList<MmsRow>()
         context.contentResolver.query(
             Telephony.Mms.CONTENT_URI,
-            arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ, Telephony.Mms.SUBJECT),
+            arrayOf(Telephony.Mms._ID, Telephony.Mms.DATE, Telephony.Mms.MESSAGE_BOX, Telephony.Mms.READ, Telephony.Mms.SUBJECT, Telephony.Mms.SUBSCRIPTION_ID),
             null, null, "${Telephony.Mms.DATE} ASC"
         )?.use { c ->
             while (c.moveToNext()) {
@@ -93,7 +133,7 @@ object SystemImport {
                     Telephony.Mms.MESSAGE_BOX_SENT -> true
                     else -> continue
                 }
-                rows += MmsRow(c.getLong(0), c.getLong(1) * 1000, outgoing, c.getInt(3) == 1, c.getString(4))
+                rows += MmsRow(c.getLong(0), c.getLong(1) * 1000, outgoing, c.getInt(3) == 1, c.getString(4), if (c.isNull(5)) null else c.getInt(5).takeIf { it >= 0 })
             }
         } ?: return 0
 
@@ -137,6 +177,7 @@ object SystemImport {
                 kind = Kind.MMS,
                 sender = if (row.outgoing) null else from,
                 attachments = images,
+                subId = row.subId,
             )
             if (id != -1L) count++
         }

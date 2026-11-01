@@ -114,6 +114,14 @@ class MainActivity : FragmentActivity() {
                 runCatching { BullesApp.repo(applicationContext).convertReactionTexts() }
             }
         }
+        if (settings.importDone && !settings.simBackfillDone &&
+            checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            settings.simBackfillDone = true
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { SystemImport.backfillSims(applicationContext, BullesApp.repo(applicationContext)) }
+            }
+        }
         if (settings.importDone || !isDefaultSmsApp()) return
         if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) return
         settings.importDone = true

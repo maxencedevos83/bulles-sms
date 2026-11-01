@@ -37,6 +37,8 @@ data class Conversation(
     val groupName: String? = null,
     val draft: String? = null,
     val unknown: Boolean = false,
+    /** SIM de la conversation (dernier message dont la SIM est connue). */
+    val subId: Int? = null,
 )
 
 data class Reminder(val id: Long, val address: String, val messageId: Long, val at: Long)

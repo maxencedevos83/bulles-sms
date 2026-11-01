@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 /** Base SQLCipher (AES-256) : les messages ne sont jamais stockés en clair sur le disque. */
 object SecureDatabase {
     private const val NAME = "bulles.db"
-    private const val VERSION = 5
+    private const val VERSION = 6
 
     fun open(context: Context): SupportSQLiteDatabase {
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -37,6 +37,7 @@ object SecureDatabase {
                     upgradeToV3(db)
                     upgradeToV4(db)
                     upgradeToV5(db)
+                    upgradeToV6(db)
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -44,6 +45,7 @@ object SecureDatabase {
                     if (oldVersion < 3) upgradeToV3(db)
                     if (oldVersion < 4) upgradeToV4(db)
                     if (oldVersion < 5) upgradeToV5(db)
+                    if (oldVersion < 6) upgradeToV6(db)
                 }
             })
             .build()
@@ -90,6 +92,11 @@ object SecureDatabase {
             "CREATE TABLE threads (thread_key TEXT PRIMARY KEY, pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0)"
         )
         db.execSQL("CREATE TABLE blocked (key TEXT PRIMARY KEY, address TEXT NOT NULL)")
+    }
+
+    /** SIM qui a reçu ou envoyé chaque message (onglets Perso / Travail). */
+    private fun upgradeToV6(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN sub_id INTEGER")
     }
 
     /** Citations, brouillons, sourdine, nom et photo de groupe, expéditeurs inconnus, rappels. */

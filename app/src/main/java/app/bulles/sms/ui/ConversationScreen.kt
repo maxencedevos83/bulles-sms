@@ -135,6 +135,11 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     var images by remember(address) { mutableStateOf(emptyList<Uri>()) }
     var extras by remember(address) { mutableStateOf(emptyList<app.bulles.sms.data.NewAttachment>()) }
     var replyTo by remember(address) { mutableStateOf<Message?>(null) }
+    // SIM utilisée pour répondre : par défaut celle de la conversation.
+    var simId by remember(address) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(threadKey) {
+        if (simId == null) simId = withContext(Dispatchers.IO) { repo.lastSubId(threadKey) }
+    }
     val listState = rememberLazyListState()
 
     // Brouillon conservé (chiffré) quand on quitte la conversation, repris au retour.
@@ -169,7 +174,7 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
         val quoted = replyTo
         replyTo = null
         scope.launch(Dispatchers.IO) {
-            Outbox.send(context, address, body, Outbox.prepareImages(context, picked) + attached, replyTo = quoted)
+            Outbox.send(context, address, body, Outbox.prepareImages(context, picked) + attached, replyTo = quoted, subId = simId)
             repo.setDraft(threadKey, null)
         }
     }
@@ -374,6 +379,8 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             extras = extras,
             onExtrasChange = { extras = it },
             onSchedule = ::pickScheduleTime,
+            simId = simId,
+            onSimChange = { simId = it },
             onSend = {
                 val body = draft.trim()
                 if (body.isNotEmpty() || images.isNotEmpty() || extras.isNotEmpty()) {

@@ -18,12 +18,15 @@ object Outbox {
         body: String,
         images: List<NewAttachment> = emptyList(),
         replyTo: Message? = null,
+        subId: Int? = null,
     ) {
         val quote = replyTo?.let { quoteLine(it) }
+        // Sans choix explicite : la SIM habituelle de la conversation.
+        val sim = subId ?: BullesApp.repo(context).lastSubId(Phone.key(addresses))
         if (images.isEmpty() && !Phone.isGroup(addresses)) {
-            SmsSender.send(context, addresses, body, replyTo = replyTo?.id, quote = quote)
+            SmsSender.send(context, addresses, body, replyTo = replyTo?.id, quote = quote, subId = sim)
         } else {
-            MmsSender.send(context, addresses, body, images, replyTo = replyTo?.id, quote = quote)
+            MmsSender.send(context, addresses, body, images, replyTo = replyTo?.id, quote = quote, subId = sim)
         }
     }
 
@@ -44,7 +47,7 @@ object Outbox {
         if (Phone.isGroup(message.address)) {
             MmsSender.send(context, message.address, text, emptyList(), store = false)
         } else {
-            SmsSender.send(context, message.address, text, store = false)
+            SmsSender.send(context, message.address, text, store = false, subId = BullesApp.repo(context).lastSubId(Phone.key(message.address)))
         }
     }
 

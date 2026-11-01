@@ -22,6 +22,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
         if (parts.isNullOrEmpty()) return
         val address = parts[0].displayOriginatingAddress ?: parts[0].originatingAddress ?: return
         val body = parts.joinToString("") { it.displayMessageBody ?: "" }
+        val subId = Sim.fromIntent(intent)
 
         val pending = goAsync()
         thread {
@@ -43,6 +44,7 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     outgoing = false,
                     status = Status.RECEIVED,
                     read = false,
+                    subId = subId,
                 )
                 UnknownFilter.apply(context, address)
                 Notifications.showIncoming(context, address, body)

@@ -139,6 +139,8 @@ fun ComposerBar(
     extras: List<app.bulles.sms.data.NewAttachment> = emptyList(),
     onExtrasChange: ((List<app.bulles.sms.data.NewAttachment>) -> Unit)? = null,
     onSchedule: (() -> Unit)? = null,
+    simId: Int? = null,
+    onSimChange: ((Int) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var attachMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -318,7 +320,7 @@ fun ComposerBar(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                SimChip()
+                SimChip(simId, onSimChange)
                 if (canSend) {
                     SendButton(enabled = enabled, onClick = onSend, onLongClick = onSchedule)
                 }
@@ -331,12 +333,14 @@ private const val MAX_IMAGES = 5
 
 /** Pastille « SIM 1 / SIM 2 » à côté du bouton d'envoi (téléphones double SIM uniquement). */
 @Composable
-fun SimChip() {
+fun SimChip(selected: Int? = null, onSelect: ((Int) -> Unit)? = null) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val cards = androidx.compose.runtime.remember { app.bulles.sms.sms.Sim.cards(context) }
     if (cards.size < 2) return
     val settings = androidx.compose.runtime.remember { app.bulles.sms.data.Settings(context) }
-    var chosen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(settings.simSubscriptionId) }
+    var global by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(settings.simSubscriptionId) }
+    // Dans une conversation : SIM de la conversation ; sinon : réglage général.
+    val chosen = if (onSelect != null) (selected ?: global) else global
     var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val colors = Bulles.colors
     val current = cards.indexOfFirst { it.subscriptionId == chosen }
@@ -354,13 +358,17 @@ fun SimChip() {
                 .padding(horizontal = 7.dp, vertical = 3.dp),
         )
         androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            val options = listOf(-1 to "Automatique") + cards.map { it.subscriptionId to it.label }
+            val options = (if (onSelect == null) listOf(-1 to "Automatique") else emptyList()) + cards.map { it.subscriptionId to it.label }
             for ((id, label) in options) {
                 androidx.compose.material3.DropdownMenuItem(
                     text = { Text((if (id == chosen) "✓  " else "     ") + label) },
                     onClick = {
-                        settings.simSubscriptionId = id
-                        chosen = id
+                        if (onSelect != null) {
+                            onSelect(id)
+                        } else {
+                            settings.simSubscriptionId = id
+                            global = id
+                        }
                         menu = false
                     },
                 )

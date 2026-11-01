@@ -45,8 +45,10 @@ object MmsSender {
         store: Boolean = true,
         replyTo: Long? = null,
         quote: String? = null,
+        subId: Int? = null,
     ) {
         val repo = BullesApp.repo(context)
+        val sim = app.bulles.sms.sms.Sim.resolve(context, subId)
         // [store] = false : envoi technique (réaction dans un groupe) sans bulle affichée.
         val id = if (!store) -(System.currentTimeMillis() % 1_000_000_000L) - 2 else repo.insert(
             address = addresses,
@@ -58,6 +60,7 @@ object MmsSender {
             kind = Kind.MMS,
             attachments = images,
             replyTo = replyTo,
+            subId = sim,
         )
         if (id == -1L) return
 
@@ -83,7 +86,7 @@ object MmsSender {
                     .putExtra(EXTRA_FILE, file.name),
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            app.bulles.sms.sms.Sim.smsManager(context).sendMultimediaMessage(context, MmsFiles.uriFor(context, file), null, null, sent)
+            app.bulles.sms.sms.Sim.managerFor(context, sim).sendMultimediaMessage(context, MmsFiles.uriFor(context, file), null, null, sent)
         } catch (e: Exception) {
             repo.updateStatus(id, Status.FAILED)
         }
@@ -105,7 +108,8 @@ object MmsSender {
                     .putExtra(EXTRA_FILE, file.name),
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            smsManager(context).downloadMultimediaMessage(context, url, MmsFiles.uriFor(context, file), null, intent)
+            // Téléchargement par la SIM qui a reçu l'annonce du MMS.
+            app.bulles.sms.sms.Sim.managerFor(context, repo.subIdOf(messageId)).downloadMultimediaMessage(context, url, MmsFiles.uriFor(context, file), null, intent)
         } catch (e: Exception) {
             repo.updateStatus(messageId, Status.FAILED)
         }

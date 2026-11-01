@@ -102,13 +102,22 @@ fun ConversationListScreen(
     var actions by remember { mutableStateOf<ConversationRow?>(null) }
     BackHandler(enabled = showArchived) { folder = 0 }
 
+    // Onglets par SIM (Perso / Travail), seulement avec deux cartes SIM.
+    val cards = remember { app.bulles.sms.sms.Sim.cards(context) }
+    val settings = remember { app.bulles.sms.data.Settings(context) }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var tabNames by remember { mutableStateOf(cards.indices.map { settings.tabName(it) }) }
+    var renameTab by remember { mutableStateOf<Int?>(null) }
+    val tabs = cards.size >= 2
+    fun tabOf(c: Conversation): Int = cards.indexOfFirst { it.subscriptionId == c.subId }.coerceAtLeast(0)
+
     val searching = query.isNotBlank()
     val filtered = if (!searching) {
         rows.filter { r ->
             when (folder) {
                 1 -> r.conversation.archived
                 2 -> r.conversation.unknown && !r.conversation.archived
-                else -> !r.conversation.archived && !r.conversation.unknown
+                else -> !r.conversation.archived && !r.conversation.unknown && (!tabs || tabOf(r.conversation) == tab)
             }
         }
     } else {
@@ -178,6 +187,19 @@ fun ConversationListScreen(
                     modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
                 )
                 SearchField(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                if (tabs && folder == 0 && !searching) {
+                    SimTabs(
+                        names = cards.mapIndexed { i, _ -> "SIM ${i + 1} · " + tabNames.getOrElse(i) { "" } },
+                        unread = cards.indices.map { i ->
+                            rows.count { r ->
+                                !r.conversation.archived && !r.conversation.unknown && r.conversation.unread > 0 && tabOf(r.conversation) == i
+                            }
+                        },
+                        selected = tab,
+                        onSelect = { tab = it },
+                        onRename = { renameTab = it },
+                    )
+                }
                 if (importing) {
                     Text(
                         "Récupération des messages du téléphone… Cela peut prendre une minute.",
@@ -266,6 +288,27 @@ fun ConversationListScreen(
             }
             item { Spacer(Modifier.navigationBarsPadding()) }
         }
+    }
+
+    renameTab?.let { index ->
+        var text by remember(index) { mutableStateOf(tabNames.getOrElse(index) { "" }) }
+        AlertDialog(
+            onDismissRequest = { renameTab = null },
+            title = { Text("Nom de l'onglet SIM ${index + 1}") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (text.isNotBlank()) {
+                        settings.setTabName(index, text)
+                        tabNames = cards.indices.map { settings.tabName(it) }
+                    }
+                    renameTab = null
+                }) { Text("Enregistrer") }
+            },
+            dismissButton = { TextButton(onClick = { renameTab = null }) { Text("Annuler") } },
+        )
     }
 
     actions?.let { row ->
@@ -542,6 +585,57 @@ private fun SearchHitItem(hit: SearchHit, name: String, query: String, onClick: 
                 modifier = Modifier.padding(end = 16.dp, bottom = 8.dp),
             )
             Hairline()
+        }
+    }
+}
+
+/** Onglets « SIM 1 · Perso » / « SIM 2 · Travail ». Appui long pour renommer. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SimTabs(names: List<String>, unread: List<Int>, selected: Int, onSelect: (Int) -> Unit, onRename: (Int) -> Unit) {
+    val colors = Bulles.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(colors.field)
+            .padding(2.dp)
+    ) {
+        names.forEachIndexed { i, name ->
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (i == selected) colors.card else androidx.compose.ui.graphics.Color.Transparent)
+                    .combinedClickable(onClick = { onSelect(i) }, onLongClick = { onRename(i) })
+                    .padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    name,
+                    color = colors.text,
+                    fontSize = 14.sp,
+                    fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                val count = unread.getOrElse(i) { 0 }
+                if (count > 0) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        "$count",
+                        color = androidx.compose.ui.graphics.Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(colors.accent, CircleShape)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+            }
         }
     }
 }

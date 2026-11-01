@@ -53,6 +53,16 @@ class Settings(context: Context) {
         get() = prefs.getInt("text_size", 1)
         set(value) = prefs.edit().putInt("text_size", value).apply()
 
+    fun tabName(index: Int): String =
+        prefs.getString("tab_name_$index", null) ?: if (index == 0) "Perso" else "Travail"
+
+    fun setTabName(index: Int, name: String) = prefs.edit().putString("tab_name_$index", name.trim()).apply()
+
+    /** SIM des messages déjà importés complétée une fois. */
+    var simBackfillDone: Boolean
+        get() = prefs.getBoolean("sim_backfill_done", false)
+        set(value) = prefs.edit().putBoolean("sim_backfill_done", value).apply()
+
     var sounds: Boolean
         get() = prefs.getBoolean("sounds", true)
         set(value) = prefs.edit().putBoolean("sounds", value).apply()

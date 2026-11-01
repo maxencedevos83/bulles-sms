@@ -19,6 +19,7 @@ class MmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
         val data = intent.getByteArrayExtra("data") ?: return
+        val subId = Sim.fromIntent(intent)
         val pending = goAsync()
         thread {
             try {
@@ -43,6 +44,7 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                             sender = pdu.from,
                             mmsUrl = url,
                             mmsTransactionId = pdu.transactionId,
+                            subId = subId,
                         )
                         if (id != -1L) MmsSender.download(context, id)
                     }

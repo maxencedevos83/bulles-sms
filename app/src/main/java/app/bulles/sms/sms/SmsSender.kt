@@ -15,8 +15,17 @@ object SmsSender {
 
     /** Enregistre le message (chiffré) puis l'envoie. À appeler hors du thread principal. */
     /** [store] = false pour un envoi technique (réaction) qui n'apparaît pas comme une bulle. */
-    fun send(context: Context, address: String, body: String, store: Boolean = true, replyTo: Long? = null, quote: String? = null) {
+    fun send(
+        context: Context,
+        address: String,
+        body: String,
+        store: Boolean = true,
+        replyTo: Long? = null,
+        quote: String? = null,
+        subId: Int? = null,
+    ) {
         val repo = BullesApp.repo(context)
+        val sim = Sim.resolve(context, subId)
         val id = if (store) {
             repo.insert(
                 address = address,
@@ -26,6 +35,7 @@ object SmsSender {
                 status = Status.PENDING,
                 read = true,
                 replyTo = replyTo,
+                subId = sim,
             )
         } else {
             // Identifiant négatif : les accusés d'envoi seront ignorés.
@@ -34,7 +44,7 @@ object SmsSender {
         if (id == -1L) return
 
         try {
-            val manager = smsManager(context)
+            val manager = Sim.managerFor(context, sim)
             // La citation n'est ajoutée qu'au texte envoyé : la bulle l'affiche à part.
             val wire = if (quote != null) "$quote\n$body" else body
             val parts = manager.divideMessage(wire)
@@ -54,7 +64,6 @@ object SmsSender {
         }
     }
 
-    private fun smsManager(context: Context): SmsManager = Sim.smsManager(context)
 
     private fun statusIntent(context: Context, action: String, id: Long, part: Int): PendingIntent {
         val intent = Intent(context, SmsStatusReceiver::class.java)
