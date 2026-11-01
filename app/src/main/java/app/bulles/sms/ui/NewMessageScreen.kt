@@ -1,6 +1,9 @@
 package app.bulles.sms.ui
 
+import android.Manifest
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
@@ -38,6 +41,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,6 +52,7 @@ import app.bulles.sms.data.ContactMatch
 import app.bulles.sms.data.Contacts
 import app.bulles.sms.data.Phone
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private data class Recipient(val number: String, val name: String?)
@@ -70,11 +75,34 @@ fun NewMessageScreen(
     var draft by rememberSaveable { mutableStateOf(initialDraft) }
     var images by remember { mutableStateOf(emptyList<Uri>()) }
     val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
 
-    val suggestions by produceState(initialValue = emptyList<ContactMatch>(), query) {
-        value = withContext(Dispatchers.IO) { Contacts.search(context, query) }
+    var dialPad by rememberSaveable { mutableStateOf(false) }
+    var permissionAsked by rememberSaveable { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
+    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        Contacts.clearCache()
+        reload++
     }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    val contacts by produceState(initialValue = emptyList<ContactMatch>(), reload) {
+        value = withContext(Dispatchers.IO) { Contacts.all(context) }
+    }
+    val suggestions = remember(contacts, query, recipients) {
+        val chosen = recipients.map { Phone.singleKey(it.number) }.toSet()
+        Contacts.filter(contacts, query).filter { Phone.singleKey(it.number) !in chosen }
+    }
+    LaunchedEffect(dialPad) {
+        // Relance le clavier pour qu'il prenne le nouveau type (lettres ou chiffres).
+        focusManager.clearFocus()
+        delay(60)
+        focus.requestFocus()
+    }
+    LaunchedEffect(Unit) {
+        if (!Contacts.hasPermission(context) && !permissionAsked) {
+            permissionAsked = true
+            askContacts.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     fun add(number: String, name: String?) {
         if (recipients.none { Phone.singleKey(it.number) == Phone.singleKey(number) }) {
@@ -85,7 +113,11 @@ fun NewMessageScreen(
 
     fun commitTyped() {
         val typed = query.trim()
-        if (typed.any { it.isDigit() }) add(typed, null)
+        if (typed.any { it.isDigit() } && typed.none { it.isLetter() }) {
+            add(typed, null)
+        } else {
+            suggestions.firstOrNull()?.let { add(it.number, it.name) }
+        }
     }
 
     Column(
@@ -154,34 +186,105 @@ fun NewMessageScreen(
                     singleLine = true,
                     textStyle = TextStyle(color = colors.text, fontSize = 17.sp),
                     cursorBrush = SolidColor(colors.accent),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (dialPad) KeyboardType.Phone else KeyboardType.Text,
+                        imeAction = ImeAction.Done,
+                    ),
                     keyboardActions = KeyboardActions(onDone = { commitTyped() }),
                     modifier = Modifier
                         .widthIn(min = 120.dp)
                         .padding(vertical = 3.dp)
                         .focusRequester(focus),
+                    decorationBox = { inner ->
+                        Box {
+                            if (query.isEmpty() && recipients.isEmpty()) {
+                                Text("Nom ou numéro", color = colors.secondaryText, fontSize = 17.sp)
+                            }
+                            inner()
+                        }
+                    },
                 )
             }
+            Spacer(Modifier.width(8.dp))
+            // Bascule clavier lettres / pavé numérique.
+            Text(
+                if (dialPad) "ABC" else "123",
+                color = colors.accent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { dialPad = !dialPad }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
         Hairline()
 
+        val typedNumber = query.trim().takeIf { q -> q.any { it.isDigit() } && q.none { it.isLetter() } }
         LazyColumn(Modifier.weight(1f)) {
-            items(suggestions, key = { it.number }) { s ->
-                Column(
+            if (!Contacts.hasPermission(context) && contacts.isEmpty()) {
+                item("permission") {
+                    Text(
+                        "Autoriser l'accès aux contacts pour les rechercher",
+                        color = colors.accent,
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { askContacts.launch(Manifest.permission.READ_CONTACTS) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                    Hairline(Modifier.padding(start = 16.dp))
+                }
+            }
+            if (typedNumber != null) {
+                item("typed") {
+                    Text(
+                        "Envoyer à $typedNumber",
+                        color = colors.accent,
+                        fontSize = 17.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { add(typedNumber, null) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                    Hairline(Modifier.padding(start = 16.dp))
+                }
+            }
+            items(suggestions, key = { it.name + "|" + it.number }) { s ->
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .clickable { add(s.number, s.name) }
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(s.name, color = colors.text, fontSize = 17.sp)
-                    Text(s.number, color = colors.secondaryText, fontSize = 14.sp)
+                    Avatar(s.name, 40.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, color = colors.text, fontSize = 17.sp, maxLines = 1)
+                        Text(
+                            listOfNotNull(s.label, s.number).joinToString(" · "),
+                            color = colors.secondaryText,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
-                Hairline(Modifier.padding(start = 16.dp))
+                Hairline(Modifier.padding(start = 68.dp))
+            }
+            if (query.isNotBlank() && suggestions.isEmpty() && typedNumber == null && contacts.isNotEmpty()) {
+                item("none") {
+                    Text(
+                        "Aucun contact trouvé",
+                        color = colors.secondaryText,
+                        fontSize = 15.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
             }
         }
 
-        val typed = query.trim().takeIf { q -> q.any { it.isDigit() } }
-        val all = recipients.map { it.number } + listOfNotNull(typed)
+        val all = recipients.map { it.number } + listOfNotNull(typedNumber)
         ComposerBar(
             text = draft,
             onTextChange = { draft = it },
