@@ -46,7 +46,11 @@ class MmsDeliverReceiver : BroadcastReceiver() {
                             mmsTransactionId = pdu.transactionId,
                             subId = subId,
                         )
-                        if (id != -1L) MmsSender.download(context, id)
+                        if (id != -1L) {
+                            pdu.from?.let { UnknownFilter.apply(context, it) }
+                            Notifications.showMmsArriving(context, id, pdu.from)
+                            MmsSender.download(context, id)
+                        }
                     }
                 }
             } finally {

@@ -28,6 +28,7 @@ class MmsStatusReceiver : BroadcastReceiver() {
                     MmsSender.ACTION_DOWNLOADED -> if (id != -1L) {
                         val bytes = if (ok) file?.takeIf { it.exists() }?.readBytes() else null
                         if (bytes == null || !store(context, id, bytes)) {
+                            Notifications.cancelMmsArriving(context, id)
                             repo.updateStatus(id, Status.FAILED)
                             Notifications.showMmsDownloadFailed(context)
                         }
@@ -58,6 +59,8 @@ class MmsStatusReceiver : BroadcastReceiver() {
 
         val subId = repo.subIdOf(pendingId)
         repo.deleteMessage(pendingId)
+        // L'annonce « MMS en cours de téléchargement » a déjà sonné : on la remplace sans resonner.
+        val announced = Notifications.cancelMmsArriving(context, pendingId)
         val reaction = if (content.images.isEmpty()) Reactions.parse(content.text) else null
         val target = reaction?.let { repo.applyReaction(Phone.key(address), pdu.from ?: address, it) }
         if (reaction != null && target != null) {
@@ -79,7 +82,7 @@ class MmsStatusReceiver : BroadcastReceiver() {
         )
         (pdu.transactionId ?: transactionId)?.let { MmsSender.sendNotifyResponse(context, it) }
         app.bulles.sms.sms.UnknownFilter.apply(context, address)
-        Notifications.showIncoming(context, address, content.preview, sender = pdu.from)
+        Notifications.showIncoming(context, address, content.preview, sender = pdu.from, silent = announced)
         return true
     }
 }

@@ -90,6 +90,8 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
             modifier = Modifier.padding(start = 16.dp, bottom = 12.dp),
         )
 
+        NotificationsSection()
+
         Section("Sécurité") {
             SwitchRow("Verrouiller l'app (empreinte, visage ou code)", lock) { enabled ->
                 if (enabled && !AppLock.isAvailable(context)) {
@@ -392,6 +394,57 @@ private fun ChoiceRow(label: String, options: List<String>, selected: Int, onSel
                 }
             }
         }
+    }
+}
+
+/** État des notifications, essai et accès aux réglages d'Android. */
+@Composable
+private fun NotificationsSection() {
+    val context = LocalContext.current
+    val colors = Bulles.colors
+    val health = rememberNotificationHealth()
+    var last by remember { mutableStateOf(app.bulles.sms.sms.Notifications.lastEvent(context)) }
+    Section("Notifications") {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                if (health.problem == null) "Activées" else "Désactivées",
+                color = if (health.problem == null) colors.success else colors.danger,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            health.problem?.let { Text(it, color = colors.secondaryText, fontSize = 14.sp) }
+        }
+        if (health.problem != null) {
+            Divider()
+            LinkRow("Activer les notifications", health.fix)
+        }
+        Divider()
+        LinkRow("Envoyer une notification d'essai") {
+            val ok = app.bulles.sms.sms.Notifications.showTest(context)
+            last = app.bulles.sms.sms.Notifications.lastEvent(context)
+            if (!ok) Toast.makeText(context, "Impossible : activez d'abord les notifications.", Toast.LENGTH_LONG).show()
+        }
+        Divider()
+        LinkRow("Réglages de notification d'Android") { app.bulles.sms.sms.Notifications.openSystemSettings(context) }
+        last?.let {
+            Divider()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text("Dernier événement", color = colors.secondaryText, fontSize = 13.sp)
+                Text(it, color = colors.text, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkRow(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp)
+    ) {
+        Text(label, color = Bulles.colors.accent, fontSize = 17.sp)
     }
 }
 

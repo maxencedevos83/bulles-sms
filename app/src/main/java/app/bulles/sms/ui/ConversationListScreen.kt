@@ -187,6 +187,9 @@ fun ConversationListScreen(
                     modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp),
                 )
                 SearchField(query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                if (folder == 0 && !searching) {
+                    NotificationWarning(Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                }
                 if (tabs && folder == 0 && !searching) {
                     SimTabs(
                         names = cards.mapIndexed { i, _ -> "SIM ${i + 1} · " + tabNames.getOrElse(i) { "" } },
