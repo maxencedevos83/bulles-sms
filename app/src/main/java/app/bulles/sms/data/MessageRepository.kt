@@ -380,6 +380,14 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         db.query("SELECT 1 FROM messages WHERE mms_txid = ? LIMIT 1", arrayOf(transactionId)).use { it.moveToFirst() }
 
     @Synchronized
+    fun markAllRead(): Int {
+        val values = ContentValues().apply { put("read", 1) }
+        val n = db.update("messages", SQLiteDatabase.CONFLICT_NONE, values, "read = 0", emptyArray<Any?>())
+        if (n > 0) notifyChanged()
+        return n
+    }
+
+    @Synchronized
     fun markRead(threadKey: String) {
         val values = ContentValues().apply { put("read", 1) }
         val n = db.update("messages", SQLiteDatabase.CONFLICT_NONE, values, "thread_key = ? AND read = 0", arrayOf(threadKey))

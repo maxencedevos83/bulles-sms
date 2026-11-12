@@ -374,6 +374,11 @@ object Notifications {
         post(context, MMS_NOTIFICATION_ID, notification, "MMS non téléchargé")
     }
 
+    /** Retire toutes les notifications de messages (après « Tout marquer comme lu »). */
+    fun cancelAll(context: Context) {
+        NotificationManagerCompat.from(context).cancelAll()
+    }
+
     fun cancel(context: Context, threadKey: String) {
         NotificationManagerCompat.from(context).cancel(threadKey.hashCode())
     }

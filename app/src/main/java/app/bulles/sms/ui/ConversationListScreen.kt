@@ -100,6 +100,7 @@ fun ConversationListScreen(
     val scope = rememberCoroutineScope()
     var toDelete by remember { mutableStateOf<ConversationRow?>(null) }
     var actions by remember { mutableStateOf<ConversationRow?>(null) }
+    var markAllRead by remember { mutableStateOf(false) }
     BackHandler(enabled = showArchived) { folder = 0 }
 
     // Onglets par SIM (Perso / Travail), seulement avec deux cartes SIM.
@@ -168,6 +169,17 @@ fun ConversationListScreen(
                 }
             }
             Spacer(Modifier.weight(1f))
+            if (!showArchived && rows.any { it.conversation.unread > 0 }) {
+                Text(
+                    "Tout marquer comme lu",
+                    color = colors.accent,
+                    fontSize = 16.sp,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { markAllRead = true }
+                        .padding(horizontal = 10.dp, vertical = 12.dp),
+                )
+            }
             IconButton(onClick = onCompose) {
                 Icon(Icons.Outlined.Edit, contentDescription = "Nouveau message", tint = colors.accent)
             }
@@ -365,6 +377,25 @@ fun ConversationListScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { actions = null }) { Text("Fermer") } },
+        )
+    }
+
+    if (markAllRead) {
+        val total = rows.sumOf { it.conversation.unread }
+        AlertDialog(
+            onDismissRequest = { markAllRead = false },
+            title = { Text("Tout marquer comme lu ?") },
+            text = { Text("$total messages non lus (toutes SIM et toutes conversations) seront marqués comme lus.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch(Dispatchers.IO) { repo.markAllRead() }
+                    app.bulles.sms.sms.Notifications.cancelAll(context)
+                    markAllRead = false
+                }) { Text("Tout marquer comme lu") }
+            },
+            dismissButton = {
+                TextButton(onClick = { markAllRead = false }) { Text("Annuler") }
+            },
         )
     }
 
