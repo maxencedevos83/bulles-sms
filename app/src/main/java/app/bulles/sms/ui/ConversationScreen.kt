@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -142,6 +143,21 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     }
     val listState = rememberLazyListState()
 
+    // Recherche dans la conversation : surligne les messages trouvés et permet de passer de l'un à l'autre.
+    var searching by remember(address) { mutableStateOf(false) }
+    var searchQuery by remember(address) { mutableStateOf("") }
+    var matchPos by remember(address) { mutableStateOf(0) }
+    val matches = remember(items, searchQuery, searching) {
+        val q = SearchText.fold(searchQuery.trim())
+        if (!searching || q.isEmpty()) emptyList()
+        else items.indices.filter { i ->
+            val it = items[i]
+            it is ChatItem.Bubble && SearchText.fold(it.message.body).contains(q)
+        }
+    }
+    val currentMatch = matches.getOrNull(matchPos)
+    LaunchedEffect(currentMatch) { currentMatch?.let { listState.animateScrollToItem(it) } }
+
     // Brouillon conservé (chiffré) quand on quitte la conversation, repris au retour.
     val latestDraft = androidx.compose.runtime.rememberUpdatedState(draft)
     LaunchedEffect(threadKey) {
@@ -240,7 +256,29 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                 photoPicker.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
             }) else null,
             onRemovePhoto = if (group) ({ scope.launch(Dispatchers.IO) { repo.setGroupPhoto(threadKey, null) } }) else null,
+            onSearch = {
+                searching = true
+                searchQuery = ""
+                matchPos = 0
+            },
         )
+        if (searching) {
+            ConversationSearchBar(
+                query = searchQuery,
+                onQueryChange = {
+                    searchQuery = it
+                    matchPos = 0
+                },
+                position = matchPos,
+                count = matches.size,
+                onOlder = { if (matchPos < matches.lastIndex) matchPos++ },
+                onNewer = { if (matchPos > 0) matchPos-- },
+                onClose = {
+                    searching = false
+                    searchQuery = ""
+                },
+            )
+        }
         if (renameDialog) {
             var text by remember { mutableStateOf(info.name.orEmpty()) }
             androidx.compose.material3.AlertDialog(
@@ -315,6 +353,8 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                         is ChatItem.Bubble -> MessageBubble(
                             item = item,
                             maxWidth = maxBubble,
+                            highlight = if (searching) searchQuery.trim() else "",
+                            isCurrentMatch = currentMatch != null && items.getOrNull(currentMatch) === item,
                             onRetry = {
                                 scope.launch(Dispatchers.IO) {
                                     if (item.message.kind == Kind.MMS_PENDING) {
@@ -409,6 +449,7 @@ private fun ConversationHeader(
     onRename: (() -> Unit)? = null,
     onPickPhoto: (() -> Unit)? = null,
     onRemovePhoto: (() -> Unit)? = null,
+    onSearch: () -> Unit = {},
 ) {
     val colors = Bulles.colors
     var menu by remember { mutableStateOf(false) }
@@ -438,6 +479,10 @@ private fun ConversationHeader(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                 )
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("🔍  Rechercher dans la conversation") }, onClick = {
+                        menu = false
+                        onSearch()
+                    })
                     DropdownMenuItem(text = { Text(if (muted) "🔔  Réactiver les notifications" else "🔕  Mettre en sourdine") }, onClick = {
                         menu = false
                         onToggleMute()
@@ -497,6 +542,8 @@ private fun MessageBubble(
     onSendNow: () -> Unit = {},
     onReply: () -> Unit = {},
     onRemind: (Long) -> Unit = {},
+    highlight: String = "",
+    isCurrentMatch: Boolean = false,
 ) {
     var remindDialog by remember { mutableStateOf(false) }
     val colors = Bulles.colors
@@ -575,7 +622,11 @@ private fun MessageBubble(
                         Modifier.background(colors.receivedBubble, shape)
                     }
                     Text(
-                        label,
+                        SearchText.highlight(
+                            label,
+                            if (m.kind == Kind.MMS_PENDING) "" else highlight,
+                            if (isCurrentMatch) androidx.compose.ui.graphics.Color(0xFFFFC300) else androidx.compose.ui.graphics.Color(0x99FFE066),
+                        ),
                         color = when {
                             m.kind == Kind.MMS_PENDING -> colors.secondaryText
                             m.outgoing -> colors.sentText
@@ -801,5 +852,121 @@ private fun reminderChoices(): List<Pair<String, Long>> {
         if (now.get(java.util.Calendar.HOUR_OF_DAY) < 19) add("Ce soir (20 h)" to at(0, 20))
         add("Demain matin (9 h)" to at(1, 9))
         add("Dans une semaine" to at(7, 9))
+    }
+}
+
+/** Barre de recherche affichée sous l'en-tête d'une conversation. */
+@Composable
+private fun ConversationSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    position: Int,
+    count: Int,
+    onOlder: () -> Unit,
+    onNewer: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val colors = Bulles.colors
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Column(Modifier.fillMaxWidth().background(colors.background)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .height(36.dp)
+                    .background(colors.field, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("🔍", fontSize = 14.sp)
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Rechercher dans la conversation", color = colors.secondaryText, fontSize = 16.sp)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = colors.text, fontSize = 16.sp),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(colors.accent),
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onOlder() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                    )
+                }
+            }
+            Text(
+                "OK",
+                color = colors.accent,
+                fontSize = 16.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+        if (query.isNotBlank()) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (count == 0) "Aucun message trouvé" else "${position + 1} sur $count",
+                    color = colors.secondaryText,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                // ▲ : message plus ancien, ▼ : plus récent (comme sur iPhone).
+                for ((symbol, enabled, action) in listOf(
+                    Triple("▲", position < count - 1, onOlder),
+                    Triple("▼", position > 0, onNewer),
+                )) {
+                    Text(
+                        symbol,
+                        color = if (enabled) colors.accent else colors.separator,
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = enabled, onClick = action)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        Hairline()
+    }
+}
+
+/** Recherche insensible à la casse et aux accents (« ete » trouve « Été »). */
+object SearchText {
+    private fun foldChar(c: Char): Char =
+        java.text.Normalizer.normalize(c.toString(), java.text.Normalizer.Form.NFD).first().lowercaseChar()
+
+    /** Même longueur que le texte d'origine, pour retrouver la position des correspondances. */
+    fun fold(text: String): String = buildString(text.length) { for (c in text) append(foldChar(c)) }
+
+    fun highlight(text: String, query: String, color: androidx.compose.ui.graphics.Color): androidx.compose.ui.text.AnnotatedString {
+        val q = fold(query)
+        if (q.isEmpty()) return androidx.compose.ui.text.AnnotatedString(text)
+        val folded = fold(text)
+        return androidx.compose.ui.text.buildAnnotatedString {
+            append(text)
+            var start = folded.indexOf(q)
+            while (start >= 0) {
+                addStyle(
+                    androidx.compose.ui.text.SpanStyle(background = color, color = androidx.compose.ui.graphics.Color.Black),
+                    start,
+                    start + q.length,
+                )
+                start = folded.indexOf(q, start + q.length)
+            }
+        }
     }
 }
