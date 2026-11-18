@@ -94,7 +94,7 @@ fun ConversationListScreen(
         }
     }
     var query by rememberSaveable { mutableStateOf("") }
-    // 0 = boîte de réception, 1 = archivées, 2 = expéditeurs inconnus
+    // 0 = boîte de réception, 1 = archivées, 2 = expéditeurs inconnus, 3 = masquées (après empreinte)
     var folder by rememberSaveable { mutableStateOf(0) }
     val showArchived = folder != 0
     val scope = rememberCoroutineScope()
@@ -116,23 +116,33 @@ fun ConversationListScreen(
     val filtered = if (!searching) {
         rows.filter { r ->
             when (folder) {
-                1 -> r.conversation.archived
-                2 -> r.conversation.unknown && !r.conversation.archived
-                else -> !r.conversation.archived && !r.conversation.unknown && (!tabs || tabOf(r.conversation) == tab)
+                1 -> r.conversation.archived && !r.conversation.hidden
+                2 -> r.conversation.unknown && !r.conversation.archived && !r.conversation.hidden
+                3 -> r.conversation.hidden
+                else -> !r.conversation.archived && !r.conversation.unknown && !r.conversation.hidden && (!tabs || tabOf(r.conversation) == tab)
             }
         }
     } else {
         rows.filter { row ->
-            row.name?.contains(query, ignoreCase = true) == true ||
-                row.conversation.address.contains(query)
+            (folder == 3 || !row.conversation.hidden) &&
+                (row.name?.contains(query, ignoreCase = true) == true || row.conversation.address.contains(query))
         }
     }
-    val archivedCount = rows.count { it.conversation.archived }
-    val unknownCount = rows.count { it.conversation.unknown && !it.conversation.archived }
-    val unknownUnread = rows.count { it.conversation.unknown && !it.conversation.archived && it.conversation.unread > 0 }
+    val visibleRows = rows.filter { !it.conversation.hidden }
+    val hiddenKeys = remember(rows) { rows.filter { it.conversation.hidden }.map { it.conversation.key }.toSet() }
+    val archivedCount = visibleRows.count { it.conversation.archived }
+    val unknownCount = visibleRows.count { it.conversation.unknown && !it.conversation.archived }
+    val unknownUnread = visibleRows.count { it.conversation.unknown && !it.conversation.archived && it.conversation.unread > 0 }
     val names = remember(rows) { rows.associate { it.conversation.key to (it.name ?: it.conversation.address) } }
-    val hits by produceState(initialValue = emptyList<SearchHit>(), query, version) {
+    val allHits by produceState(initialValue = emptyList<SearchHit>(), query, version) {
         value = if (query.trim().length < 2) emptyList() else withContext(Dispatchers.IO) { repo.search(query) }
+    }
+    // Les messages des conversations masquées n'apparaissent dans la recherche qu'une fois déverrouillées.
+    val hits = if (folder == 3) allHits else allHits.filter { Phone.key(it.address) !in hiddenKeys }
+    val activity = context as? androidx.fragment.app.FragmentActivity
+    fun openHidden() {
+        if (activity == null) folder = 3
+        else app.bulles.sms.security.AppLock.authenticate(activity, "Conversations masquées") { folder = 3 }
     }
 
     fun archive(row: ConversationRow) {
@@ -191,6 +201,7 @@ fun ConversationListScreen(
                     when (folder) {
                         1 -> "Archivées"
                         2 -> "Inconnus"
+                        3 -> "Masquées"
                         else -> "Messages"
                     },
                     color = colors.text,
@@ -206,7 +217,7 @@ fun ConversationListScreen(
                     SimTabs(
                         names = cards.mapIndexed { i, _ -> "SIM ${i + 1} · " + tabNames.getOrElse(i) { "" } },
                         unread = cards.indices.map { i ->
-                            rows.count { r ->
+                            visibleRows.count { r ->
                                 !r.conversation.archived && !r.conversation.unknown && r.conversation.unread > 0 && tabOf(r.conversation) == i
                             }
                         },
@@ -232,6 +243,7 @@ fun ConversationListScreen(
                             importing -> ""
                             folder == 1 && !searching -> "Aucune conversation archivée"
                             folder == 2 && !searching -> "Aucun message d'expéditeur inconnu"
+                            folder == 3 && !searching -> "Aucune conversation masquée"
                             !searching -> "Aucune conversation"
                             else -> "Aucun résultat"
                         },
@@ -290,6 +302,20 @@ fun ConversationListScreen(
                     )
                 }
             }
+            if (!searching && folder == 0 && hiddenKeys.isNotEmpty()) {
+                item("hidden") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { openHidden() }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("🔒  Conversations masquées", color = colors.secondaryText, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Chevron()
+                    }
+                }
+            }
             if (hits.isNotEmpty()) {
                 item { SectionTitle("Messages") }
                 items(hits, key = { "hit-${it.id}" }) { hit ->
@@ -342,6 +368,17 @@ fun ConversationListScreen(
                     if (c.unknown) {
                         add(Action("Accepter cet expéditeur") { scope.launch(Dispatchers.IO) { repo.setUnknown(c.key, false) } })
                     }
+                    add(Action(if (c.hidden) "Ne plus masquer" else "Masquer (empreinte)") {
+                        scope.launch(Dispatchers.IO) { repo.setHidden(c.key, !c.hidden) }
+                        if (!c.hidden) app.bulles.sms.sms.ShareShortcuts.remove(context, c.address)
+                        if (!c.hidden) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Conversation masquée. Retrouvez-la tout en bas de la liste, avec votre empreinte.",
+                                android.widget.Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    })
                     add(Action(if (c.muted) "Réactiver les notifications" else "Mettre en sourdine") {
                         scope.launch(Dispatchers.IO) { repo.setMuted(c.key, !c.muted) }
                     })
@@ -403,10 +440,11 @@ fun ConversationListScreen(
         AlertDialog(
             onDismissRequest = { toDelete = null },
             title = { Text("Supprimer la conversation ?") },
-            text = { Text("Tous les messages avec ${row.name ?: row.conversation.address} seront effacés de cet appareil.") },
+            text = { Text("Les messages avec ${row.name ?: row.conversation.address} iront dans « Récemment supprimés » (Réglages), où vous pourrez les récupérer pendant 30 jours.") },
             confirmButton = {
                 TextButton(onClick = {
-                    scope.launch(Dispatchers.IO) { repo.deleteConversation(row.conversation.key) }
+                    scope.launch(Dispatchers.IO) { repo.trashConversation(row.conversation.key) }
+                    app.bulles.sms.sms.ShareShortcuts.remove(context, row.conversation.address)
                     toDelete = null
                 }) { Text("Supprimer", color = colors.danger) }
             },

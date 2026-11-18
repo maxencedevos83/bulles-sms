@@ -141,8 +141,10 @@ fun ComposerBar(
     onSchedule: (() -> Unit)? = null,
     simId: Int? = null,
     onSimChange: ((Int) -> Unit)? = null,
+    onQuickReply: ((String) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    var quickMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var attachMenu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var recording by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -178,6 +180,39 @@ fun ComposerBar(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        if (onQuickReply != null) {
+            Box(
+                Modifier
+                    .padding(end = 6.dp, bottom = 2.dp)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(colors.field)
+                    .clickable { quickMenu = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("⚡", fontSize = 15.sp)
+                androidx.compose.material3.DropdownMenu(expanded = quickMenu, onDismissRequest = { quickMenu = false }) {
+                    Text(
+                        "Réponses rapides",
+                        color = colors.secondaryText,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                    for (reply in app.bulles.sms.data.Settings(context).quickReplies) {
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(reply) }, onClick = {
+                            quickMenu = false
+                            onQuickReply(reply)
+                        })
+                    }
+                    Text(
+                        "Modifiez-les dans Réglages › Réponses rapides",
+                        color = colors.secondaryText,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
         if (onImagesChange != null) {
             Box(
                 Modifier

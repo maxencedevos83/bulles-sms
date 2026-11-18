@@ -39,7 +39,24 @@ data class Conversation(
     val unknown: Boolean = false,
     /** SIM de la conversation (dernier message dont la SIM est connue). */
     val subId: Int? = null,
+    /** Conversation masquée : visible seulement après déverrouillage. */
+    val hidden: Boolean = false,
 )
+
+/** Message de la corbeille « Récemment supprimés ». */
+data class TrashedMessage(
+    val id: Long,
+    val address: String,
+    val body: String,
+    val date: Long,
+    val outgoing: Boolean,
+    val deletedAt: Long,
+    val attachmentMime: String?,
+)
+
+/** Photo, vidéo ou lien échangé dans une conversation (écran « Infos »). */
+data class SharedMedia(val attachmentId: Long, val mime: String, val date: Long, val outgoing: Boolean)
+data class SharedLink(val url: String, val date: Long, val outgoing: Boolean)
 
 data class Reminder(val id: Long, val address: String, val messageId: Long, val at: Long)
 
@@ -49,6 +66,7 @@ data class ThreadInfo(
     val muted: Boolean = false,
     val name: String? = null,
     val unknown: Boolean = false,
+    val hidden: Boolean = false,
 )
 
 /** Résultat de la recherche dans le texte des messages. */

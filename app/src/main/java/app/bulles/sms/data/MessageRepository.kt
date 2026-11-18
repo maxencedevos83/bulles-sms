@@ -33,6 +33,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         mmsTransactionId: String? = null,
         replyTo: Long? = null,
         subId: Int? = null,
+        expiresAt: Long? = null,
     ): Long {
         val values = ContentValues().apply {
             put("thread_key", Phone.key(address))
@@ -48,6 +49,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             put("mms_txid", mmsTransactionId)
             put("reply_to", replyTo)
             put("sub_id", subId)
+            put("expires_at", expiresAt)
         }
         db.beginTransaction()
         val id: Long
@@ -98,7 +100,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                    COALESCE(t.pinned, 0), COALESCE(t.archived, 0),
                    COALESCE(t.muted, 0), t.name, t.draft, COALESCE(t.unknown, 0),
                    (SELECT s.sub_id FROM messages s WHERE s.thread_key = m.thread_key AND s.sub_id IS NOT NULL
-                    ORDER BY s.date DESC LIMIT 1)
+                    ORDER BY s.date DESC LIMIT 1),
+                   COALESCE(t.hidden, 0)
             FROM messages m
             LEFT JOIN threads t ON t.thread_key = m.thread_key
             WHERE m.id = (SELECT x.id FROM messages x WHERE x.thread_key = m.thread_key
@@ -125,6 +128,7 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
                             draft = c.getString(11),
                             unknown = c.getInt(12) == 1,
                             subId = if (c.isNull(13)) null else c.getInt(13),
+                            hidden = c.getInt(14) == 1,
                         )
                     )
                 }
@@ -261,8 +265,8 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         }
 
     fun threadInfo(threadKey: String): ThreadInfo =
-        db.query("SELECT draft, muted, name, unknown FROM threads WHERE thread_key = ?", arrayOf(threadKey)).use { c ->
-            if (c.moveToFirst()) ThreadInfo(c.getString(0), c.getInt(1) == 1, c.getString(2), c.getInt(3) == 1) else ThreadInfo()
+        db.query("SELECT draft, muted, name, unknown, hidden FROM threads WHERE thread_key = ?", arrayOf(threadKey)).use { c ->
+            if (c.moveToFirst()) ThreadInfo(c.getString(0), c.getInt(1) == 1, c.getString(2), c.getInt(3) == 1, c.getInt(4) == 1) else ThreadInfo()
         }
 
     /** Vrai si j'ai déjà écrit dans cette conversation (l'expéditeur n'est donc pas un inconnu). */
@@ -498,5 +502,150 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
         db.delete("messages", "thread_key = ?", arrayOf(threadKey))
         db.delete("threads", "thread_key = ?", arrayOf(threadKey))
         notifyChanged()
+    }
+
+    // ---------------------------------------------------------------- Récemment supprimés
+
+    private val trashColumns = "id, thread_key, address, body, date, outgoing, status, read, sender, kind, " +
+        "mms_url, mms_txid, reply_to, sub_id, expires_at"
+
+    /** Met un message à la corbeille (récupérable pendant 30 jours). */
+    @Synchronized
+    fun trashMessage(id: Long) {
+        moveToTrash("id = ?", arrayOf(id))
+        notifyChanged()
+    }
+
+    /** Met toute une conversation à la corbeille. */
+    @Synchronized
+    fun trashConversation(threadKey: String) {
+        moveToTrash("thread_key = ?", arrayOf(threadKey))
+        db.delete("threads", "thread_key = ?", arrayOf(threadKey))
+        notifyChanged()
+    }
+
+    private fun moveToTrash(where: String, args: Array<Any>) {
+        db.beginTransaction()
+        try {
+            db.execSQL(
+                "INSERT OR REPLACE INTO trash ($trashColumns, deleted_at) " +
+                    "SELECT $trashColumns, ${System.currentTimeMillis()} FROM messages WHERE $where",
+                args
+            )
+            db.execSQL("DELETE FROM messages WHERE $where", args)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun trashed(): List<TrashedMessage> =
+        db.query(
+            """
+            SELECT t.id, t.address, t.body, t.date, t.outgoing, t.deleted_at,
+                   (SELECT a.mime FROM attachments a WHERE a.message_id = t.id ORDER BY a.id LIMIT 1)
+            FROM trash t ORDER BY t.deleted_at DESC, t.date DESC
+            """.trimIndent(),
+            emptyArray<Any?>()
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    add(TrashedMessage(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4) == 1, c.getLong(5), c.getString(6)))
+                }
+            }
+        }
+
+    /** Remet des messages de la corbeille dans leur conversation. */
+    @Synchronized
+    fun restore(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        db.beginTransaction()
+        try {
+            for (id in ids) {
+                db.execSQL("INSERT OR IGNORE INTO messages ($trashColumns) SELECT $trashColumns FROM trash WHERE id = ?", arrayOf(id))
+                db.execSQL("DELETE FROM trash WHERE id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        notifyChanged()
+    }
+
+    /** Supprime définitivement des messages de la corbeille, avec leurs pièces jointes. */
+    @Synchronized
+    fun purgeTrash(ids: List<Long>) {
+        db.beginTransaction()
+        try {
+            for (id in ids) {
+                db.delete("reactions", "message_id = ?", arrayOf(id))
+                db.delete("attachments", "message_id = ?", arrayOf(id))
+                db.delete("trash", "id = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        notifyChanged()
+    }
+
+    /**
+     * Ménage : corbeille de plus de 30 jours, et codes de validation arrivés à expiration.
+     * Appelé au démarrage et à chaque message reçu.
+     */
+    fun housekeeping(now: Long = System.currentTimeMillis()) {
+        val old = db.query("SELECT id FROM trash WHERE deleted_at < ?", arrayOf(now - TRASH_DAYS * 86_400_000L)).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0)) }
+        }
+        if (old.isNotEmpty()) purgeTrash(old)
+        val expired = db.query("SELECT id FROM messages WHERE expires_at IS NOT NULL AND expires_at < ?", arrayOf(now)).use { c ->
+            buildList { while (c.moveToNext()) add(c.getLong(0)) }
+        }
+        for (id in expired) deleteMessage(id)
+    }
+
+    // ---------------------------------------------------------------- Conversations masquées
+
+    @Synchronized
+    fun setHidden(threadKey: String, hidden: Boolean) = setThreadFlag(threadKey, "hidden", hidden)
+
+    fun isHidden(threadKey: String): Boolean =
+        db.query("SELECT hidden FROM threads WHERE thread_key = ?", arrayOf(threadKey)).use { c ->
+            c.moveToFirst() && c.getInt(0) == 1
+        }
+
+    fun hiddenKeys(): Set<String> =
+        db.query("SELECT thread_key FROM threads WHERE hidden = 1", emptyArray<Any?>()).use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0)) }
+        }
+
+    // ---------------------------------------------------------------- Infos de la conversation
+
+    fun sharedMedia(threadKey: String): List<SharedMedia> =
+        db.query(
+            """
+            SELECT a.id, a.mime, m.date, m.outgoing FROM attachments a JOIN messages m ON m.id = a.message_id
+            WHERE m.thread_key = ? AND (a.mime LIKE 'image/%' OR a.mime LIKE 'video/%')
+            ORDER BY m.date DESC, a.id DESC
+            """.trimIndent(),
+            arrayOf(threadKey)
+        ).use { c ->
+            buildList { while (c.moveToNext()) add(SharedMedia(c.getLong(0), c.getString(1), c.getLong(2), c.getInt(3) == 1)) }
+        }
+
+    fun sharedLinks(threadKey: String): List<SharedLink> =
+        db.query(
+            "SELECT body, date, outgoing FROM messages WHERE thread_key = ? AND (body LIKE '%http%' OR body LIKE '%www.%') ORDER BY date DESC",
+            arrayOf(threadKey)
+        ).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    for (url in app.bulles.sms.ui.MessageLinks.urls(c.getString(0))) add(SharedLink(url, c.getLong(1), c.getInt(2) == 1))
+                }
+            }
+        }
+
+    companion object {
+        const val TRASH_DAYS = 30
     }
 }

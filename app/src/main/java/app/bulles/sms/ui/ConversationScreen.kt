@@ -114,7 +114,13 @@ private fun buildItems(messages: List<Message>, group: Boolean): List<ChatItem> 
 }
 
 @Composable
-fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit) {
+fun ConversationScreen(
+    address: String,
+    initialDraft: String,
+    onBack: () -> Unit,
+    initialImages: List<Uri> = emptyList(),
+    initialExtras: List<app.bulles.sms.data.NewAttachment> = emptyList(),
+) {
     val context = LocalContext.current
     val repo = remember { BullesApp.repo(context) }
     val colors = Bulles.colors
@@ -133,8 +139,8 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
         value = withContext(Dispatchers.IO) { buildItems(repo.messages(threadKey), group).asReversed() }
     }
     var draft by rememberSaveable(address) { mutableStateOf(initialDraft) }
-    var images by remember(address) { mutableStateOf(emptyList<Uri>()) }
-    var extras by remember(address) { mutableStateOf(emptyList<app.bulles.sms.data.NewAttachment>()) }
+    var images by remember(address) { mutableStateOf(initialImages) }
+    var extras by remember(address) { mutableStateOf(initialExtras) }
     var replyTo by remember(address) { mutableStateOf<Message?>(null) }
     // SIM utilisée pour répondre : par défaut celle de la conversation.
     var simId by remember(address) { mutableStateOf<Int?>(null) }
@@ -180,20 +186,38 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
             Speech.stop()
         }
     }
+    // Conversation proposée en raccourci dans le menu « Partager » (jamais si elle est masquée).
+    LaunchedEffect(threadKey, info.hidden, name) {
+        withContext(Dispatchers.IO) {
+            if (repo.isHidden(threadKey)) app.bulles.sms.sms.ShareShortcuts.remove(context, address)
+            else app.bulles.sms.sms.ShareShortcuts.push(context, address, name)
+        }
+    }
     LaunchedEffect(version, threadKey) {
         withContext(Dispatchers.IO) { repo.markRead(threadKey) }
         Notifications.cancel(context, threadKey)
     }
     LaunchedEffect(items.size) { if (items.isNotEmpty()) listState.animateScrollToItem(0) }
 
+    class Unsent(val body: String, val images: List<Uri>, val extras: List<app.bulles.sms.data.NewAttachment>, val replyTo: Message?)
+
     fun send(body: String, picked: List<Uri>, attached: List<app.bulles.sms.data.NewAttachment>) {
         val quoted = replyTo
         replyTo = null
-        scope.launch(Dispatchers.IO) {
-            Outbox.send(context, address, body, Outbox.prepareImages(context, picked) + attached, replyTo = quoted, subId = simId)
+        val sim = simId
+        val appContext = context.applicationContext
+        suspend fun deliver() {
+            Outbox.send(appContext, address, body, Outbox.prepareImages(appContext, picked) + attached, replyTo = quoted, subId = sim)
             repo.setDraft(threadKey, null)
         }
+        if (app.bulles.sms.data.Settings(context).undoSend) {
+            val preview = body.ifBlank { if (picked.isNotEmpty()) "Photo" else "Pièce jointe" }
+            app.bulles.sms.sms.PendingSends.enqueue(threadKey, preview, Unsent(body, picked, attached, quoted)) { deliver() }
+        } else {
+            scope.launch(Dispatchers.IO) { deliver() }
+        }
     }
+    val pendingSends by app.bulles.sms.sms.PendingSends.pending.collectAsState()
 
     /** Appui long sur Envoyer : choix du jour puis de l'heure d'envoi. */
     fun pickScheduleTime() {
@@ -232,6 +256,7 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
     ) {
         var participantsDialog by remember { mutableStateOf(false) }
         var renameDialog by remember { mutableStateOf(false) }
+        var infoDialog by remember { mutableStateOf(false) }
         val photoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
         ) { uri ->
@@ -261,7 +286,22 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                 searchQuery = ""
                 matchPos = 0
             },
+            onInfo = { infoDialog = true },
+            hidden = info.hidden,
+            onToggleHidden = {
+                val hide = !info.hidden
+                scope.launch(Dispatchers.IO) { repo.setHidden(threadKey, hide) }
+                if (hide) {
+                    android.widget.Toast.makeText(
+                        context,
+                        "Conversation masquée : elle n'apparaît plus dans la liste ni dans la recherche. Retrouvez-la tout en bas de la liste, avec votre empreinte.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                    onBack()
+                }
+            },
         )
+        if (infoDialog) ConversationInfoDialog(threadKey, name ?: address) { infoDialog = false }
         if (searching) {
             ConversationSearchBar(
                 query = searchQuery,
@@ -364,7 +404,12 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                                     }
                                 }
                             },
-                            onDelete = { scope.launch(Dispatchers.IO) { repo.deleteMessage(item.message.id) } },
+                            onDelete = {
+                                scope.launch(Dispatchers.IO) {
+                                    // Un envoi programmé annulé ne va pas à la corbeille.
+                                    if (item.message.status == Status.SCHEDULED) repo.deleteMessage(item.message.id) else repo.trashMessage(item.message.id)
+                                }
+                            },
                             canReact = true,
                             onSendNow = { scope.launch(Dispatchers.IO) { app.bulles.sms.sms.Scheduler.sendNow(context, item.message.id) } },
                             onReact = { emoji -> scope.launch(Dispatchers.IO) { Outbox.react(context, item.message, emoji) } },
@@ -411,9 +456,54 @@ fun ConversationScreen(address: String, initialDraft: String, onBack: () -> Unit
                 )
             }
         }
+        for (p in pendingSends.filter { it.threadKey == threadKey }) {
+            var remaining by remember(p.id) { mutableStateOf(((p.sendAt - System.currentTimeMillis()) / 1000).coerceAtLeast(0)) }
+            LaunchedEffect(p.id) {
+                while (remaining > 0) {
+                    kotlinx.coroutines.delay(250)
+                    remaining = ((p.sendAt - System.currentTimeMillis() + 999) / 1000).coerceAtLeast(0)
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.background)
+                    .padding(start = 16.dp, end = 8.dp, top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Envoi dans $remaining s · « ${p.preview.take(40)} »",
+                    color = colors.secondaryText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "Annuler",
+                    color = colors.accent,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            val back = app.bulles.sms.sms.PendingSends.cancel(p.id)?.payload as? Unsent
+                            if (back != null) {
+                                // Le message revient dans la zone de saisie, prêt à être modifié.
+                                draft = if (draft.isBlank()) back.body else draft + " " + back.body
+                                images = images + back.images
+                                extras = extras + back.extras
+                                if (replyTo == null) replyTo = back.replyTo
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
         ComposerBar(
             text = draft,
             onTextChange = { draft = it },
+            onQuickReply = { reply -> draft = if (draft.isBlank()) reply else draft.trimEnd() + " " + reply },
             images = images,
             onImagesChange = { images = it },
             extras = extras,
@@ -450,6 +540,9 @@ private fun ConversationHeader(
     onPickPhoto: (() -> Unit)? = null,
     onRemovePhoto: (() -> Unit)? = null,
     onSearch: () -> Unit = {},
+    onInfo: () -> Unit = {},
+    hidden: Boolean = false,
+    onToggleHidden: () -> Unit = {},
 ) {
     val colors = Bulles.colors
     var menu by remember { mutableStateOf(false) }
@@ -482,6 +575,14 @@ private fun ConversationHeader(
                     DropdownMenuItem(text = { Text("🔍  Rechercher dans la conversation") }, onClick = {
                         menu = false
                         onSearch()
+                    })
+                    DropdownMenuItem(text = { Text("ℹ️  Photos, vidéos et liens") }, onClick = {
+                        menu = false
+                        onInfo()
+                    })
+                    DropdownMenuItem(text = { Text(if (hidden) "👁  Ne plus masquer" else "🔒  Masquer la conversation") }, onClick = {
+                        menu = false
+                        onToggleHidden()
                     })
                     DropdownMenuItem(text = { Text(if (muted) "🔔  Réactiver les notifications" else "🔕  Mettre en sourdine") }, onClick = {
                         menu = false
@@ -621,12 +722,18 @@ private fun MessageBubble(
                     } else {
                         Modifier.background(colors.receivedBubble, shape)
                     }
-                    Text(
-                        SearchText.highlight(
+                    val linkContext = LocalContext.current
+                    val styled = remember(label, highlight, isCurrentMatch, m.kind) {
+                        val marked = SearchText.highlight(
                             label,
                             if (m.kind == Kind.MMS_PENDING) "" else highlight,
                             if (isCurrentMatch) androidx.compose.ui.graphics.Color(0xFFFFC300) else androidx.compose.ui.graphics.Color(0x99FFE066),
-                        ),
+                        )
+                        if (m.kind == Kind.MMS_PENDING) marked
+                        else MessageLinks.annotate(marked) { begin, allDay -> MessageLinks.addToCalendar(linkContext, begin, allDay, m.body) }
+                    }
+                    Text(
+                        styled,
                         color = when {
                             m.kind == Kind.MMS_PENDING -> colors.secondaryText
                             m.outgoing -> colors.sentText

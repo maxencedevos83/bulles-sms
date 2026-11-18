@@ -8,7 +8,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 /** Base SQLCipher (AES-256) : les messages ne sont jamais stockés en clair sur le disque. */
 object SecureDatabase {
     private const val NAME = "bulles.db"
-    private const val VERSION = 6
+    private const val VERSION = 7
 
     fun open(context: Context): SupportSQLiteDatabase {
         val config = SupportSQLiteOpenHelper.Configuration.builder(context)
@@ -38,6 +38,7 @@ object SecureDatabase {
                     upgradeToV4(db)
                     upgradeToV5(db)
                     upgradeToV6(db)
+                    upgradeToV7(db)
                 }
 
                 override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -46,6 +47,7 @@ object SecureDatabase {
                     if (oldVersion < 4) upgradeToV4(db)
                     if (oldVersion < 5) upgradeToV5(db)
                     if (oldVersion < 6) upgradeToV6(db)
+                    if (oldVersion < 7) upgradeToV7(db)
                 }
             })
             .build()
@@ -109,6 +111,37 @@ object SecureDatabase {
         db.execSQL("ALTER TABLE threads ADD COLUMN unknown INTEGER NOT NULL DEFAULT 0")
         db.execSQL(
             "CREATE TABLE reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, message_id INTEGER NOT NULL, at INTEGER NOT NULL)"
+        )
+    }
+
+    /**
+     * Corbeille « Récemment supprimés » (les pièces jointes et réactions restent en place,
+     * liées au même identifiant), conversations masquées et codes de validation éphémères.
+     */
+    private fun upgradeToV7(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE messages ADD COLUMN expires_at INTEGER")
+        db.execSQL("ALTER TABLE threads ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            """
+            CREATE TABLE trash (
+                id INTEGER PRIMARY KEY,
+                thread_key TEXT NOT NULL,
+                address TEXT NOT NULL,
+                body TEXT NOT NULL,
+                date INTEGER NOT NULL,
+                outgoing INTEGER NOT NULL,
+                status INTEGER NOT NULL,
+                read INTEGER NOT NULL,
+                sender TEXT,
+                kind INTEGER NOT NULL DEFAULT 0,
+                mms_url TEXT,
+                mms_txid TEXT,
+                reply_to INTEGER,
+                sub_id INTEGER,
+                expires_at INTEGER,
+                deleted_at INTEGER NOT NULL
+            )
+            """.trimIndent()
         )
     }
 }

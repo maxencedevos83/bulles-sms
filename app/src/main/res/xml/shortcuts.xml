@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bulles dans le menu « Partager », avec les conversations récentes en raccourci. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="app.bulles.sms.MainActivity">
+        <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="video/*" />
+        <category android:name="app.bulles.sms.category.SHARE_TARGET" />
+    </share-target>
+</shortcuts>

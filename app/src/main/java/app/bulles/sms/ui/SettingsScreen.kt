@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit, onTrash: () -> Unit = {}) {
     val context = LocalContext.current
     val activity = context as FragmentActivity
     val colors = Bulles.colors
@@ -62,6 +62,9 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
     var importing by remember { mutableStateOf(false) }
     var sounds by remember { mutableStateOf(settings.sounds) }
     var filterUnknown by remember { mutableStateOf(settings.filterUnknown) }
+    var undoSend by remember { mutableStateOf(settings.undoSend) }
+    var expireCodes by remember { mutableStateOf(settings.expireCodes) }
+    var editQuickReplies by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -182,6 +185,20 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
         }
 
         Section("Messages") {
+            SwitchRow("Annuler l'envoi pendant 5 secondes", undoSend) {
+                settings.undoSend = it
+                undoSend = it
+            }
+            Divider()
+            SwitchRow("Effacer les codes de validation après 24 h", expireCodes) {
+                settings.expireCodes = it
+                expireCodes = it
+            }
+            Divider()
+            LinkRow("Réponses rapides") { editQuickReplies = true }
+            Divider()
+            LinkRow("Récemment supprimés", onTrash)
+            Divider()
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -320,6 +337,73 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit) {
         )
         Spacer(Modifier.height(32.dp))
     }
+    if (editQuickReplies) QuickRepliesDialog(settings) { editQuickReplies = false }
+}
+
+/** Liste des réponses rapides (bouton ⚡ à côté du champ de saisie) : ajout, suppression, ordre. */
+@Composable
+private fun QuickRepliesDialog(settings: Settings, onDismiss: () -> Unit) {
+    val colors = Bulles.colors
+    var list by remember { mutableStateOf(settings.quickReplies) }
+    var text by remember { mutableStateOf("") }
+    fun save(new: List<String>) {
+        list = new
+        settings.quickReplies = new
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Réponses rapides") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                list.forEachIndexed { i, reply ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(reply, color = colors.text, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        if (i > 0) {
+                            Text(
+                                "↑",
+                                color = colors.accent,
+                                fontSize = 18.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { save(list.toMutableList().apply { add(i - 1, removeAt(i)) }) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                        Text(
+                            "✕",
+                            color = colors.danger,
+                            fontSize = 16.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { save(list.filterIndexed { j, _ -> j != i }) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    placeholder = { Text("Nouvelle réponse") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(4.dp))
+                Row {
+                    androidx.compose.material3.TextButton(
+                        enabled = text.isNotBlank(),
+                        onClick = {
+                            save(list + text.trim())
+                            text = ""
+                        },
+                    ) { Text("Ajouter") }
+                    Spacer(Modifier.weight(1f))
+                    androidx.compose.material3.TextButton(onClick = { save(Settings.DEFAULT_QUICK_REPLIES) }) { Text("Par défaut") }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("OK") } },
+    )
 }
 
 @Composable

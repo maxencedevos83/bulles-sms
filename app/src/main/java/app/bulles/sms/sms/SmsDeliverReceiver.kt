@@ -45,7 +45,12 @@ class SmsDeliverReceiver : BroadcastReceiver() {
                     status = Status.RECEIVED,
                     read = false,
                     subId = subId,
+                    // Code de validation : effacé automatiquement au bout de 24 h (réglable).
+                    expiresAt = if (OtpCodes.find(body) != null && app.bulles.sms.data.Settings(context).expireCodes) {
+                        System.currentTimeMillis() + OtpCodes.LIFETIME_MS
+                    } else null,
                 )
+                repo.housekeeping()
                 UnknownFilter.apply(context, address)
                 Notifications.showIncoming(context, address, body)
             } finally {

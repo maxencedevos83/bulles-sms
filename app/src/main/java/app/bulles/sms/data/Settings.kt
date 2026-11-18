@@ -66,4 +66,30 @@ class Settings(context: Context) {
     var sounds: Boolean
         get() = prefs.getBoolean("sounds", true)
         set(value) = prefs.edit().putBoolean("sounds", value).apply()
+
+    /** Codes de validation effacés après 24 h. */
+    var expireCodes: Boolean
+        get() = prefs.getBoolean("expire_codes", true)
+        set(value) = prefs.edit().putBoolean("expire_codes", value).apply()
+
+    /** Délai de 5 secondes pour annuler un envoi. */
+    var undoSend: Boolean
+        get() = prefs.getBoolean("undo_send", true)
+        set(value) = prefs.edit().putBoolean("undo_send", value).apply()
+
+    /** Réponses rapides, une par ligne. */
+    var quickReplies: List<String>
+        get() = prefs.getString("quick_replies", null)?.split('\n')?.filter { it.isNotBlank() } ?: DEFAULT_QUICK_REPLIES
+        set(value) = prefs.edit().putString("quick_replies", value.map { it.replace('\n', ' ').trim() }.filter { it.isNotEmpty() }.joinToString("\n")).apply()
+
+    companion object {
+        val DEFAULT_QUICK_REPLIES = listOf(
+            "J'arrive 🚗",
+            "Je te rappelle dès que possible",
+            "En réunion, je te réponds plus tard",
+            "D'accord 👍",
+            "Merci beaucoup !",
+            "Bien arrivé(e) 🙂",
+        )
+    }
 }

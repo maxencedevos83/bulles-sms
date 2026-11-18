@@ -44,9 +44,19 @@ import kotlinx.coroutines.launch
 
 sealed interface Screen {
     data object Home : Screen
-    data class Conversation(val address: String, val draft: String = "") : Screen
-    data class NewMessage(val draft: String = "") : Screen
+    data class Conversation(
+        val address: String,
+        val draft: String = "",
+        val images: List<Uri> = emptyList(),
+        val extras: List<app.bulles.sms.data.NewAttachment> = emptyList(),
+    ) : Screen
+    data class NewMessage(
+        val draft: String = "",
+        val images: List<Uri> = emptyList(),
+        val extras: List<app.bulles.sms.data.NewAttachment> = emptyList(),
+    ) : Screen
     data object Settings : Screen
+    data object Trash : Screen
 }
 
 class MainActivity : FragmentActivity() {
@@ -172,17 +182,73 @@ class MainActivity : FragmentActivity() {
     private fun handleIntent(intent: Intent?) {
         intent ?: return
         intent.getStringExtra(Notifications.EXTRA_ADDRESS)?.let { address ->
-            open(Screen.Conversation(address))
+            openConversation(address)
             return
         }
         when (intent.action) {
             Intent.ACTION_SENDTO, Intent.ACTION_VIEW -> {
                 val address = Recipients.fromUri(intent.data) ?: return
                 val body = intent.getStringExtra("sms_body") ?: Recipients.bodyFromUri(intent.data).orEmpty()
-                open(Screen.Conversation(address, body))
+                openConversation(address, body)
             }
-            Intent.ACTION_SEND -> {
-                open(Screen.NewMessage(intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()))
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> handleShare(intent)
+        }
+    }
+
+    /** Une conversation masquée ne s'ouvre (notification, raccourci, lien) qu'après l'empreinte. */
+    private fun openConversation(address: String, draft: String = "", images: List<Uri> = emptyList(), extras: List<app.bulles.sms.data.NewAttachment> = emptyList()) {
+        val screen = Screen.Conversation(address, draft, images, extras)
+        val hidden = runCatching { BullesApp.repo(applicationContext).isHidden(app.bulles.sms.data.Phone.key(address)) }.getOrDefault(false)
+        if (!hidden) {
+            open(screen)
+            return
+        }
+        open(Screen.Home)
+        window.decorView.post {
+            AppLock.authenticate(this, "Conversation masquée") { open(screen) }
+        }
+    }
+
+    /** Partage depuis une autre app (Galerie, navigateur…) : texte, photos, vidéos, contacts. */
+    private fun handleShare(intent: Intent) {
+        val text = listOfNotNull(
+            intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { s ->
+                val t = intent.getStringExtra(Intent.EXTRA_TEXT)
+                s.isNotBlank() && (t == null || !t.contains(s))
+            },
+            intent.getStringExtra(Intent.EXTRA_TEXT),
+        ).joinToString("\n").trim()
+        val streams: List<Uri> = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        } else {
+            @Suppress("DEPRECATION")
+            listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        }
+        val target = app.bulles.sms.sms.ShareShortcuts.addressOf(intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID))
+        lifecycleScope.launch(Dispatchers.IO) {
+            val images = mutableListOf<Uri>()
+            val extras = mutableListOf<app.bulles.sms.data.NewAttachment>()
+            val errors = mutableListOf<String>()
+            for (uri in streams) {
+                val mime = contentResolver.getType(uri) ?: intent.type.orEmpty()
+                when {
+                    mime.startsWith("image/") -> images += uri
+                    mime.startsWith("video/") -> app.bulles.sms.ui.MediaFiles.readVideo(applicationContext, uri)
+                        .onSuccess { extras += it }
+                        .onFailure { errors += it.message.orEmpty() }
+                    mime.contains("vcard") -> runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }
+                        .getOrNull()?.let { extras += app.bulles.sms.data.NewAttachment("text/x-vcard", it) }
+                    else -> errors += "Ce type de fichier ne peut pas être envoyé par MMS."
+                }
+            }
+            launch(Dispatchers.Main) {
+                errors.firstOrNull { it.isNotBlank() }?.let {
+                    android.widget.Toast.makeText(this@MainActivity, it, android.widget.Toast.LENGTH_LONG).show()
+                }
+                // Raccourci de conversation : directement dans la conversation, prêt à envoyer.
+                if (target != null) openConversation(target, text, images, extras)
+                else open(Screen.NewMessage(text, images, extras))
             }
         }
     }
@@ -210,18 +276,24 @@ class MainActivity : FragmentActivity() {
                 onCompose = { push(Screen.NewMessage()) },
                 onSettings = { push(Screen.Settings) },
             )
-            is Screen.Conversation -> ConversationScreen(
-                address = screen.address,
-                initialDraft = screen.draft,
-                onBack = ::pop,
-            )
+            is Screen.Conversation -> androidx.compose.runtime.key(screen) {
+                ConversationScreen(
+                    address = screen.address,
+                    initialDraft = screen.draft,
+                    onBack = ::pop,
+                    initialImages = screen.images,
+                    initialExtras = screen.extras,
+                )
+            }
             is Screen.NewMessage -> NewMessageScreen(
                 initialDraft = screen.draft,
+                initialImages = screen.images,
+                initialExtras = screen.extras,
                 onCancel = ::pop,
-                onSend = { address, body, images ->
+                onSend = { address, body, images, extras ->
                     Sounds.playSend(this)
                     lifecycleScope.launch(Dispatchers.IO) {
-                        Outbox.send(applicationContext, address, body, Outbox.prepareImages(applicationContext, images))
+                        Outbox.send(applicationContext, address, body, Outbox.prepareImages(applicationContext, images) + extras)
                     }
                     stack[stack.lastIndex] = Screen.Conversation(address)
                 },
@@ -229,7 +301,9 @@ class MainActivity : FragmentActivity() {
             Screen.Settings -> SettingsScreen(
                 onBack = ::pop,
                 onScreenshotSettingChanged = ::applyScreenshotPolicy,
+                onTrash = { push(Screen.Trash) },
             )
+            Screen.Trash -> app.bulles.sms.ui.TrashScreen(onBack = ::pop)
         }
     }
 

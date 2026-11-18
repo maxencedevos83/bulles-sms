@@ -66,14 +66,17 @@ private data class Recipient(val number: String, val name: String?)
 fun NewMessageScreen(
     initialDraft: String,
     onCancel: () -> Unit,
-    onSend: (address: String, body: String, images: List<Uri>) -> Unit,
+    onSend: (address: String, body: String, images: List<Uri>, extras: List<app.bulles.sms.data.NewAttachment>) -> Unit,
+    initialImages: List<Uri> = emptyList(),
+    initialExtras: List<app.bulles.sms.data.NewAttachment> = emptyList(),
 ) {
     val context = LocalContext.current
     val colors = Bulles.colors
     var query by rememberSaveable { mutableStateOf("") }
     var recipients by remember { mutableStateOf(emptyList<Recipient>()) }
     var draft by rememberSaveable { mutableStateOf(initialDraft) }
-    var images by remember { mutableStateOf(emptyList<Uri>()) }
+    var images by remember { mutableStateOf(initialImages) }
+    var extras by remember { mutableStateOf(initialExtras) }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
@@ -291,10 +294,12 @@ fun NewMessageScreen(
             enabled = all.isNotEmpty(),
             images = images,
             onImagesChange = { images = it },
+            extras = extras,
+            onExtrasChange = { extras = it },
             onSend = {
                 val body = draft.trim()
-                if (all.isNotEmpty() && (body.isNotEmpty() || images.isNotEmpty())) {
-                    onSend(Phone.join(all), body, images)
+                if (all.isNotEmpty() && (body.isNotEmpty() || images.isNotEmpty() || extras.isNotEmpty())) {
+                    onSend(Phone.join(all), body, images, extras)
                 }
             },
         )

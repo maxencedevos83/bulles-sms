@@ -27,6 +27,8 @@ object Notifications {
     const val EXTRA_ADDRESS = "address"
     const val ACTION_REPLY = "app.bulles.sms.REPLY"
     const val ACTION_MARK_READ = "app.bulles.sms.MARK_READ"
+    const val ACTION_COPY_CODE = "app.bulles.sms.COPY_CODE"
+    const val EXTRA_CODE = "code"
     const val KEY_REPLY = "reply"
     private const val ACCENT = 0xFF0A84FF.toInt()
 
@@ -218,8 +220,11 @@ object Notifications {
             return
         }
 
-        val hide = Settings(context).hideNotificationContent
+        // Conversation masquée : rien ne doit trahir l'expéditeur ni le contenu.
+        val hidden = runCatching { app.bulles.sms.BullesApp.repo(context).isHidden(key) }.getOrDefault(false)
+        val hide = Settings(context).hideNotificationContent || hidden
         val group = Phone.isGroup(address)
+        val code = if (hidden) null else OtpCodes.find(body)
         val title = when {
             hide -> "Nouveau message"
             group && info?.name != null -> info.name
@@ -257,7 +262,10 @@ object Notifications {
             .setPublicVersion(publicVersion)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .addAction(replyAction(context, address, key))
+            .apply {
+                if (code != null) addAction(copyCodeAction(context, address, key, code))
+                if (!hidden) addAction(replyAction(context, address, key))
+            }
             .addAction(markReadAction(context, address, key))
             .setSilent(silent)
             .build()
@@ -281,6 +289,21 @@ object Notifications {
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
             .setShowsUserInterface(false)
             .setAuthenticationRequired(true)
+            .build()
+    }
+
+    private fun copyCodeAction(context: Context, address: String, key: String, code: String): NotificationCompat.Action {
+        val intent = PendingIntent.getBroadcast(
+            context,
+            key.hashCode() * 31 + 3,
+            Intent(context, NotificationActionReceiver::class.java)
+                .setAction(ACTION_COPY_CODE)
+                .putExtra(EXTRA_ADDRESS, address)
+                .putExtra(EXTRA_CODE, code),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_message, "Copier $code", intent)
+            .setShowsUserInterface(false)
             .build()
     }
 
