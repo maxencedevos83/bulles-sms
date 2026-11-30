@@ -21,15 +21,13 @@
     <!-- Messages vocaux (enregistrés seulement quand vous appuyez sur le micro). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Bulles sur PC : liaison Bluetooth avec le PC associé (aucun accès Internet). -->
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Bulles sur PC : réseau utilisé uniquement sur le Wi-Fi local, avec le PC associé.
+         Le téléphone refuse toute connexion qui ne vient pas du réseau local ; Bulles ne
+         contacte aucun serveur sur Internet. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
-
-    <!-- Aucun accès réseau : même si une bibliothèque le demandait, il est retiré ici. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!-- Permet de trouver le moteur de synthèse vocale du téléphone (lecture à voix haute). -->

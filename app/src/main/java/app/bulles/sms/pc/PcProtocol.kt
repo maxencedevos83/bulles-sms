@@ -8,7 +8,6 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -20,13 +19,16 @@ import org.json.JSONObject
  *
  * Trame : longueur sur 4 octets (big-endian) puis contenu. Avant l'authentification le contenu
  * est du JSON UTF-8 ; ensuite chaque trame est chiffrée en AES-256-GCM avec une clé de session
- * propre à la connexion, dérivée du secret partagé lors de l'association. Le secret lui-même ne
- * circule qu'une fois, à l'association (protégée par le chiffrement Bluetooth et le code à 6 chiffres).
+ * propre à la connexion, dérivée du secret partagé lors de l'association. Le secret ne circule
+ * jamais : à l'association, PC et téléphone font un échange de clés ECDH (P-256) et affichent le
+ * même code à 6 chiffres, que vous confirmez sur le téléphone (un intermédiaire verrait un autre code).
  */
 object PcProtocol {
-    /** Service Bluetooth RFCOMM de Bulles. */
-    val SERVICE_UUID: UUID = UUID.fromString("6b1e5a3c-2f4d-4b8e-9c71-b0b1e5000001")
-    const val VERSION = 1
+    /** Port TCP du téléphone (réseau local uniquement) et port UDP de découverte. */
+    const val TCP_PORT = 48650
+    const val DISCOVERY_PORT = 48651
+    const val DISCOVERY_REQUEST = "BULLES_DISCOVER_1"
+    const val VERSION = 2
     private const val MAX_FRAME = 24 * 1024 * 1024
 
     private val random = SecureRandom()
@@ -38,6 +40,34 @@ object PcProtocol {
         mac.init(SecretKeySpec(key, "HmacSHA256"))
         parts.forEach { mac.update(it) }
         return mac.doFinal()
+    }
+
+    fun sha256(vararg parts: ByteArray): ByteArray {
+        val d = MessageDigest.getInstance("SHA-256")
+        parts.forEach { d.update(it) }
+        return d.digest()
+    }
+
+    /** Résultat de l'échange de clés de l'association. */
+    class Pairing(val phonePublic: ByteArray, val secret: ByteArray, val code: String)
+
+    /** Échange ECDH avec la clé publique du PC (format X.509 SubjectPublicKeyInfo). */
+    fun pair(pcPublic: ByteArray): Pairing {
+        val generator = java.security.KeyPairGenerator.getInstance("EC")
+        generator.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        val mine = generator.generateKeyPair()
+        val theirs = java.security.KeyFactory.getInstance("EC").generatePublic(java.security.spec.X509EncodedKeySpec(pcPublic))
+        val agreement = javax.crypto.KeyAgreement.getInstance("ECDH")
+        agreement.init(mine.private)
+        agreement.doPhase(theirs, true)
+        // Même dérivation que .NET (DeriveKeyFromHash SHA-256) : SHA-256 du secret brut.
+        val shared = sha256(agreement.generateSecret())
+        val phonePublic = mine.public.encoded
+        val secret = hmac(shared, "bulles-secret".toByteArray(), pcPublic, phonePublic)
+        val sas = hmac(shared, "bulles-code".toByteArray(), pcPublic, phonePublic)
+        val number = ((sas[0].toLong() and 0xff) shl 24) or ((sas[1].toLong() and 0xff) shl 16) or
+            ((sas[2].toLong() and 0xff) shl 8) or (sas[3].toLong() and 0xff)
+        return Pairing(phonePublic, secret, (number % 1_000_000).toString().padStart(6, '0'))
     }
 
     fun equalsConstantTime(a: ByteArray, b: ByteArray) = MessageDigest.isEqual(a, b)

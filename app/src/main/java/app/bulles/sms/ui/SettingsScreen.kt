@@ -522,7 +522,7 @@ private fun NotificationsSection() {
     }
 }
 
-/** Bulles sur PC : liaison Bluetooth, association par code et liste des PC associés. */
+/** Bulles sur PC : liaison Wi-Fi locale, association par code et liste des PC associés. */
 @Composable
 private fun PcLinkSection() {
     val context = LocalContext.current
@@ -530,9 +530,9 @@ private fun PcLinkSection() {
     var enabled by remember { mutableStateOf(app.bulles.sms.pc.PcPairing.isEnabled(context)) }
     val status by app.bulles.sms.pc.PcLinkService.status.collectAsState()
     val connected by app.bulles.sms.pc.PcPairing.connected.collectAsState()
-    val code by app.bulles.sms.pc.PcPairing.code.collectAsState()
+    val window by app.bulles.sms.pc.PcPairing.window.collectAsState()
+    val request by app.bulles.sms.pc.PcPairing.request.collectAsState()
     val justPaired by app.bulles.sms.pc.PcPairing.justPaired.collectAsState()
-    var showCode by remember { mutableStateOf(false) }
     var pcs by remember { mutableStateOf<List<app.bulles.sms.pc.PcPairing.Pc>>(emptyList()) }
     val scope = rememberCoroutineScope()
 
@@ -542,45 +542,30 @@ private fun PcLinkSection() {
     androidx.compose.runtime.LaunchedEffect(justPaired) {
         reload()
         if (justPaired != null) {
-            showCode = false
             Toast.makeText(context, "PC associé : $justPaired", Toast.LENGTH_LONG).show()
             app.bulles.sms.pc.PcPairing.justPaired.value = null
         }
     }
 
-    fun turnOn() {
-        app.bulles.sms.pc.PcPairing.setEnabled(context, true)
-        enabled = true
-        app.bulles.sms.pc.PcLinkService.start(context)
-    }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) turnOn() else Toast.makeText(context, "Bulles a besoin de l'autorisation « Appareils à proximité » pour le Bluetooth.", Toast.LENGTH_LONG).show()
-    }
-
     Section("Bulles sur PC") {
-        SwitchRow("Envoyer et recevoir depuis mon PC (Bluetooth)", enabled) { on ->
-            if (on) {
-                if (android.os.Build.VERSION.SDK_INT >= 31 && !app.bulles.sms.pc.PcLinkService.hasPermission(context)) {
-                    permission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
-                } else {
-                    turnOn()
-                }
-            } else {
-                app.bulles.sms.pc.PcPairing.setEnabled(context, false)
-                enabled = false
-                app.bulles.sms.pc.PcLinkService.stop(context)
-            }
+        SwitchRow("Envoyer et recevoir depuis mon PC (Wi-Fi)", enabled) { on ->
+            app.bulles.sms.pc.PcPairing.setEnabled(context, on)
+            enabled = on
+            if (on) app.bulles.sms.pc.PcLinkService.start(context) else app.bulles.sms.pc.PcLinkService.stop(context)
         }
         if (enabled) {
             Divider()
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(status, color = if (connected.isNotEmpty()) colors.success else colors.secondaryText, fontSize = 15.sp)
+                val ips = remember(status) { app.bulles.sms.pc.PcLinkService.localAddresses() }
+                Text(
+                    if (ips.isEmpty()) "Pas connecté à un Wi-Fi" else "Adresse sur le Wi-Fi : " + ips.joinToString(", "),
+                    color = colors.secondaryText,
+                    fontSize = 13.sp,
+                )
             }
             Divider()
-            LinkRow("Associer un PC") {
-                app.bulles.sms.pc.PcPairing.newCode()
-                showCode = true
-            }
+            LinkRow("Associer un PC") { app.bulles.sms.pc.PcPairing.openWindow() }
             pcs.forEach { pc ->
                 Divider()
                 Row(
@@ -603,53 +588,81 @@ private fun PcLinkSection() {
                     }) { Text("Retirer", color = colors.danger) }
                 }
             }
+            Divider()
+            LinkRow("Rester joignable écran éteint (batterie)") {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            }
         }
         Divider()
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text(
-                "Installez « Bulles pour Windows » (page de téléchargement de Bulles), puis appairez d'abord " +
-                    "le téléphone et le PC dans les réglages Bluetooth de Windows. Les messages passent " +
-                    "uniquement par Bluetooth, chiffrés, sans Internet. Les conversations masquées restent sur le téléphone.",
+                "Installez « Bulles pour Windows » (page de téléchargement de Bulles). Le PC et le téléphone " +
+                    "doivent être sur le même Wi-Fi. Tout est chiffré et reste sur votre réseau local : " +
+                    "le téléphone refuse les connexions venant d'Internet. Les conversations masquées restent sur le téléphone.",
                 color = colors.secondaryText,
                 fontSize = 13.sp,
             )
         }
     }
 
-    val current = code
-    if (showCode && current != null) {
+    val pending = request
+    if (pending != null) {
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = {
-                showCode = false
-                app.bulles.sms.pc.PcPairing.cancelCode()
-            },
-            title = { Text("Associer un PC") },
+            onDismissRequest = {},
+            title = { Text("Associer « ${pending.pcName} » ?") },
             text = {
                 Column {
                     Text(
-                        current.value.chunked(3).joinToString(" "),
+                        pending.code.chunked(3).joinToString(" "),
                         fontSize = 40.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.text,
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
                     Text(
-                        "Sur le PC, ouvrez Bulles, choisissez ce téléphone puis tapez ce code. Il est valable 5 minutes.",
+                        "Vérifiez que le PC affiche exactement ce code. S'il est différent, refusez.",
                         color = colors.secondaryText,
                         fontSize = 14.sp,
                     )
                 }
             },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
-                    showCode = false
-                    app.bulles.sms.pc.PcPairing.cancelCode()
-                }) { Text("Annuler") }
+                androidx.compose.material3.TextButton(onClick = { app.bulles.sms.pc.PcPairing.answer(true) }) { Text("Associer") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { app.bulles.sms.pc.PcPairing.answer(false) }) { Text("Refuser", color = colors.danger) }
             },
         )
-    } else if (showCode && current == null) {
-        // Code expiré ou trop d'essais.
-        showCode = false
+    } else if (window != null) {
+        // Fenêtre d'association ouverte : on attend la demande du PC.
+        var remaining by remember(window) { mutableStateOf(0L) }
+        androidx.compose.runtime.LaunchedEffect(window) {
+            while (true) {
+                remaining = ((window ?: 0L) - System.currentTimeMillis()) / 1000
+                if (remaining <= 0) {
+                    app.bulles.sms.pc.PcPairing.closeWindow()
+                    break
+                }
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { app.bulles.sms.pc.PcPairing.closeWindow() },
+            title = { Text("Associer un PC") },
+            text = {
+                Text(
+                    "Sur le PC, ouvrez Bulles, choisissez ce téléphone et cliquez sur « Associer ». " +
+                        "Un code apparaîtra ici et sur le PC. (" + "%d:%02d".format(remaining / 60, remaining % 60) + ")",
+                    color = colors.secondaryText,
+                    fontSize = 15.sp,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { app.bulles.sms.pc.PcPairing.closeWindow() }) { Text("Annuler") }
+            },
+        )
     }
 }
 

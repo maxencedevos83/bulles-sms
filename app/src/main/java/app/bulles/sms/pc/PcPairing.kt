@@ -19,15 +19,19 @@ object PcPairing {
     data class Pc(val id: String, val name: String, val secret: ByteArray, val pairedAt: Long)
 
     private const val PREFS = "pc_link"
-    private const val CODE_LIFETIME_MS = 5 * 60 * 1000L
-    private const val MAX_ATTEMPTS = 5
+    private const val WINDOW_MS = 5 * 60 * 1000L
 
-    /** Code d'association affiché sur le téléphone, et sa date d'expiration. */
-    data class Code(val value: String, val expiresAt: Long)
+    /** Demande d'association en attente de votre accord sur le téléphone. */
+    class Request(val pcName: String, val code: String) {
+        val answer = kotlinx.coroutines.CompletableDeferred<Boolean>()
+    }
 
-    private val _code = MutableStateFlow<Code?>(null)
-    val code: StateFlow<Code?> = _code
-    private var attempts = 0
+    /** Fin de la fenêtre d'association (« Associer un PC » touché), ou null si fermée. */
+    private val _window = MutableStateFlow<Long?>(null)
+    val window: StateFlow<Long?> = _window
+
+    private val _request = MutableStateFlow<Request?>(null)
+    val request: StateFlow<Request?> = _request
 
     /** PC actuellement connectés (noms), pour l'affichage dans les réglages. */
     val connected = MutableStateFlow<Set<String>>(emptySet())
@@ -41,32 +45,44 @@ object PcPairing {
 
     fun setEnabled(context: Context, enabled: Boolean) = prefs(context).edit().putBoolean("enabled", enabled).apply()
 
-    fun newCode(): Code {
-        val value = (PcProtocol.randomBytes(4).fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xff) } % 1_000_000)
-            .toString().padStart(6, '0')
-        attempts = 0
-        return Code(value, System.currentTimeMillis() + CODE_LIFETIME_MS).also { _code.value = it }
+    /** Identifiant de ce téléphone (pour que le PC le retrouve si son adresse IP change). */
+    fun phoneId(context: Context): String {
+        val p = prefs(context)
+        p.getString("phone_id", null)?.let { return it }
+        val id = PcProtocol.randomBytes(12).joinToString("") { "%02x".format(it) }
+        p.edit().putString("phone_id", id).apply()
+        return id
     }
 
-    fun cancelCode() {
-        _code.value = null
+    fun openWindow() {
+        _window.value = System.currentTimeMillis() + WINDOW_MS
     }
 
-    /** Vérifie le code saisi sur le PC. Après 5 erreurs, le code est annulé. */
+    fun closeWindow() {
+        _window.value = null
+        _request.value?.answer?.complete(false)
+        _request.value = null
+    }
+
+    fun isWindowOpen(): Boolean = (_window.value ?: 0L) > System.currentTimeMillis()
+
+    /** Montre la demande dans les réglages ; une seule à la fois. */
     @Synchronized
-    fun checkCode(entered: String): Boolean {
-        val current = _code.value ?: return false
-        if (System.currentTimeMillis() > current.expiresAt) {
-            _code.value = null
-            return false
-        }
-        val ok = PcProtocol.equalsConstantTime(entered.trim().toByteArray(), current.value.toByteArray())
-        if (ok) {
-            _code.value = null
-        } else if (++attempts >= MAX_ATTEMPTS) {
-            _code.value = null
-        }
-        return ok
+    fun submit(request: Request): Boolean {
+        if (_request.value != null) return false
+        _request.value = request
+        return true
+    }
+
+    fun answer(accept: Boolean) {
+        val r = _request.value ?: return
+        _request.value = null
+        if (accept) _window.value = null
+        r.answer.complete(accept)
+    }
+
+    fun clear(request: Request) {
+        if (_request.value === request) _request.value = null
     }
 
     @Synchronized
@@ -86,8 +102,8 @@ object PcPairing {
     fun find(context: Context, id: String): Pc? = all(context).firstOrNull { it.id == id }
 
     @Synchronized
-    fun add(context: Context, id: String, name: String): Pc {
-        val pc = Pc(id, name.take(60).ifBlank { "PC" }, PcProtocol.randomBytes(32), System.currentTimeMillis())
+    fun add(context: Context, id: String, name: String, secret: ByteArray): Pc {
+        val pc = Pc(id, name.take(60).ifBlank { "PC" }, secret, System.currentTimeMillis())
         save(context, all(context).filter { it.id != id } + pc)
         justPaired.value = pc.name
         return pc

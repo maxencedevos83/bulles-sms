@@ -1,17 +1,11 @@
 package app.bulles.sms.pc
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothServerSocket
-import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -23,6 +17,14 @@ import app.bulles.sms.BullesApp
 import app.bulles.sms.MainActivity
 import app.bulles.sms.R
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
@@ -37,9 +39,9 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * « Bulles sur PC » : le téléphone attend la connexion Bluetooth du PC associé et lui sert
- * les conversations. Service au premier plan (notification discrète) pour rester joignable.
- * Aucun accès Internet : tout passe par la liaison Bluetooth chiffrée.
+ * « Bulles sur PC » : le téléphone attend, sur le Wi-Fi local, la connexion du PC associé et
+ * lui sert les conversations. Service au premier plan (notification discrète) pour rester
+ * joignable. Seules les adresses du réseau local sont acceptées, et tout est chiffré.
  */
 class PcLinkService : Service() {
 
@@ -53,12 +55,29 @@ class PcLinkService : Service() {
         private val sessions = ConcurrentHashMap<String, Session>()
         private var instance: PcLinkService? = null
 
-        fun hasPermission(context: Context) = Build.VERSION.SDK_INT < 31 ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        /** Adresses IPv4 du téléphone sur le réseau local (affichées dans les réglages). */
+        fun localAddresses(): List<String> = try {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList() }
+                .filterIsInstance<Inet4Address>()
+                .filter { it.isSiteLocalAddress }
+                .map { it.hostAddress ?: "" }
+                .filter { it.isNotEmpty() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+
+        /** Réseau local uniquement : 10.x, 172.16-31.x, 192.168.x, lien local, ou IPv6 local. */
+        fun isLocal(address: InetAddress): Boolean {
+            if (address.isSiteLocalAddress || address.isLinkLocalAddress || address.isLoopbackAddress) return true
+            val b = address.address
+            return b.size == 16 && (b[0].toInt() and 0xfe) == 0xfc
+        }
 
         /** Démarre le service si « Bulles sur PC » est activé (sans effet sinon). */
         fun start(context: Context) {
-            if (!PcPairing.isEnabled(context) || !hasPermission(context)) return
+            if (!PcPairing.isEnabled(context)) return
             try {
                 ContextCompat.startForegroundService(context, Intent(context, PcLinkService::class.java))
             } catch (e: Exception) {
@@ -78,10 +97,17 @@ class PcLinkService : Service() {
 
     @Volatile
     private var stopped = false
-    private var server: BluetoothServerSocket? = null
+    private var server: ServerSocket? = null
+    private var discovery: DatagramSocket? = null
     private var serverThread: Thread? = null
+    private var discoveryThread: Thread? = null
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun phoneName(context: Context) = runCatching {
+        android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+    }.getOrNull() ?: Build.MODEL
 
     override fun onCreate() {
         super.onCreate()
@@ -102,11 +128,11 @@ class PcLinkService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
             )
         } catch (e: Exception) {
-            status.value = "Impossible de démarrer : autorisation Bluetooth manquante"
+            status.value = "Impossible de démarrer la liaison"
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!PcPairing.isEnabled(this) || !hasPermission(this)) {
+        if (!PcPairing.isEnabled(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -114,12 +140,17 @@ class PcLinkService : Service() {
             stopped = false
             serverThread = thread(name = "bulles-pc-server") { serve() }
         }
+        if (discoveryThread?.isAlive != true) {
+            discoveryThread = thread(name = "bulles-pc-discovery") { answerDiscovery() }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         stopped = true
         runCatching { server?.close() }
+        runCatching { discovery?.close() }
+        runCatching { multicastLock?.release() }
         sessions.values.forEach { it.close() }
         sessions.clear()
         PcPairing.connected.value = emptySet()
@@ -130,7 +161,7 @@ class PcLinkService : Service() {
 
     private fun notification(): android.app.Notification {
         val names = PcPairing.connected.value
-        val text = if (names.isEmpty()) "En attente de votre PC (Bluetooth)" else "Relié à " + names.joinToString(", ")
+        val text = if (names.isEmpty()) "En attente de votre PC (Wi-Fi)" else "Relié à " + names.joinToString(", ")
         val open = PendingIntent.getActivity(
             this, NOTIFICATION_ID,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -154,40 +185,70 @@ class PcLinkService : Service() {
         status.value = if (names.isEmpty()) "En attente du PC" else "Relié à " + names.joinToString(", ")
     }
 
-    @SuppressLint("MissingPermission")
     private fun serve() {
         while (!stopped) {
-            val adapter = getSystemService(BluetoothManager::class.java)?.adapter
-            if (adapter == null) {
-                status.value = "Ce téléphone n'a pas de Bluetooth"
-                return
-            }
-            if (!adapter.isEnabled) {
-                status.value = "Bluetooth désactivé sur le téléphone"
-                Thread.sleep(5000)
-                continue
-            }
             try {
-                // Liaison authentifiée et chiffrée : seul un PC associé en Bluetooth peut se connecter.
-                val socket = adapter.listenUsingRfcommWithServiceRecord("Bulles", PcProtocol.SERVICE_UUID)
+                val socket = ServerSocket()
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(PcProtocol.TCP_PORT))
                 server = socket
                 refreshNotification()
                 while (!stopped) {
                     val client = socket.accept()
+                    if (!isLocal(client.inetAddress)) {
+                        // Jamais d'accès depuis Internet : seul le réseau local est accepté.
+                        runCatching { client.close() }
+                        continue
+                    }
                     thread(name = "bulles-pc-session") { Session(this, client).run() }
                 }
             } catch (e: IOException) {
                 runCatching { server?.close() }
+                if (!stopped) {
+                    status.value = "Réseau indisponible, nouvel essai…"
+                    Thread.sleep(3000)
+                }
+            }
+        }
+    }
+
+    /** Répond aux PC qui cherchent le téléphone sur le Wi-Fi (diffusion UDP). */
+    private fun answerDiscovery() {
+        runCatching {
+            val wifi = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+            multicastLock = wifi?.createMulticastLock("bulles-pc")?.apply { setReferenceCounted(false); acquire() }
+        }
+        while (!stopped) {
+            try {
+                val socket = DatagramSocket(null)
+                socket.reuseAddress = true
+                socket.broadcast = true
+                socket.bind(InetSocketAddress(PcProtocol.DISCOVERY_PORT))
+                discovery = socket
+                val buffer = ByteArray(512)
+                while (!stopped) {
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    socket.receive(packet)
+                    if (!isLocal(packet.address)) continue
+                    val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                    if (text.trim() != PcProtocol.DISCOVERY_REQUEST) continue
+                    val reply = JSONObject()
+                        .put("bulles", PcProtocol.VERSION)
+                        .put("id", PcPairing.phoneId(applicationContext))
+                        .put("name", phoneName(applicationContext))
+                        .put("port", PcProtocol.TCP_PORT)
+                        .toString().toByteArray(Charsets.UTF_8)
+                    socket.send(DatagramPacket(reply, reply.size, packet.address, packet.port))
+                }
+            } catch (e: IOException) {
+                runCatching { discovery?.close() }
                 if (!stopped) Thread.sleep(3000)
-            } catch (e: SecurityException) {
-                status.value = "Autorisation Bluetooth manquante"
-                return
             }
         }
     }
 
     /** Une connexion d'un PC : association ou authentification, puis requêtes chiffrées. */
-    private class Session(val service: PcLinkService, val socket: BluetoothSocket) {
+    private class Session(val service: PcLinkService, val socket: Socket) {
         private val framer = PcProtocol.Framer(socket.inputStream, socket.outputStream)
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val worker = Executors.newSingleThreadExecutor()
@@ -204,6 +265,9 @@ class PcLinkService : Service() {
 
         fun run() {
             try {
+                // Le PC envoie un « ping » toutes les 25 s : sans nouvelles pendant 90 s, on coupe.
+                socket.soTimeout = 90_000
+                socket.tcpNoDelay = true
                 if (!handshake()) return
                 val pc = pc ?: return
                 sessions.put(pc.id, this)?.close()
@@ -236,16 +300,42 @@ class PcLinkService : Service() {
                 val msg = framer.read()
                 when (msg.optString("op")) {
                     "pair" -> {
-                        if (!PcPairing.checkCode(msg.optString("code"))) {
-                            framer.write(error("Code incorrect ou expiré. Affichez un nouveau code sur le téléphone."))
+                        if (!PcPairing.isWindowOpen()) {
+                            framer.write(error("Sur le téléphone, ouvrez Bulles › Réglages › Bulles sur PC et touchez « Associer un PC »."))
                             continue
                         }
-                        val added = PcPairing.add(context, msg.getString("pc"), msg.optString("name", "PC"))
-                        framer.write(
-                            JSONObject().put("ok", true)
-                                .put("secret", Base64.encodeToString(added.secret, Base64.NO_WRAP))
-                                .put("phone", phoneName(context))
-                        )
+                        val pcPublic = runCatching { Base64.decode(msg.getString("key"), Base64.NO_WRAP) }.getOrNull()
+                        val pairing = pcPublic?.let { runCatching { PcProtocol.pair(it) }.getOrNull() }
+                        if (pairing == null) {
+                            framer.write(error("Clé invalide"))
+                            return false
+                        }
+                        val pcName = msg.optString("name", "PC").take(60)
+                        val request = PcPairing.Request(pcName, pairing.code)
+                        if (!PcPairing.submit(request)) {
+                            framer.write(error("Une autre demande d'association est en cours sur le téléphone."))
+                            continue
+                        }
+                        try {
+                            framer.write(
+                                JSONObject().put("ok", true)
+                                    .put("key", Base64.encodeToString(pairing.phonePublic, Base64.NO_WRAP))
+                                    .put("phone", service.phoneName(context))
+                                    .put("id", PcPairing.phoneId(context))
+                            )
+                            // Vous comparez le code affiché sur les deux écrans, puis acceptez sur le téléphone.
+                            val accepted = kotlinx.coroutines.runBlocking {
+                                kotlinx.coroutines.withTimeoutOrNull(120_000) { request.answer.await() }
+                            } == true
+                            if (accepted) {
+                                PcPairing.add(context, msg.getString("pc"), pcName, pairing.secret)
+                                framer.write(JSONObject().put("ok", true))
+                            } else {
+                                framer.write(error("Association refusée sur le téléphone."))
+                            }
+                        } finally {
+                            PcPairing.clear(request)
+                        }
                     }
                     "hello" -> {
                         val found = PcPairing.find(context, msg.optString("pc"))
@@ -277,10 +367,6 @@ class PcLinkService : Service() {
                 }
             }
         }
-
-        private fun phoneName(context: Context) = runCatching {
-            android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
-        }.getOrNull() ?: Build.MODEL
 
         private fun answer(req: JSONObject) {
             val id = req.opt("id")
