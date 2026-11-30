@@ -82,6 +82,11 @@ class Settings(context: Context) {
         get() = prefs.getString("quick_replies", null)?.split('\n')?.filter { it.isNotBlank() } ?: DEFAULT_QUICK_REPLIES
         set(value) = prefs.edit().putString("quick_replies", value.map { it.replace('\n', ' ').trim() }.filter { it.isNotEmpty() }.joinToString("\n")).apply()
 
+    /** Garde Bulles en mémoire (service discret) pour une ouverture instantanée. */
+    var keepAlive: Boolean
+        get() = prefs.getBoolean("keep_alive", true)
+        set(value) = prefs.edit().putBoolean("keep_alive", value).apply()
+
     companion object {
         val DEFAULT_QUICK_REPLIES = listOf(
             "J'arrive 🚗",

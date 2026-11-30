@@ -79,6 +79,7 @@ class ScheduledSendReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra(Scheduler.EXTRA_MESSAGE_ID, -1L)
         if (id == -1L) return
+        KeepAlive.start(context)
         val pending = goAsync()
         thread {
             try {
