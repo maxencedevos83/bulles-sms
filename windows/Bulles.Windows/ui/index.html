@@ -1,0 +1,1036 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bulles</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --sidebar: #f5f5f7;
+  --line: #e3e3e8;
+  --text: #1d1d1f;
+  --muted: #8a8a8e;
+  --accent: #0a84ff;
+  --out: #0a84ff;
+  --out-text: #ffffff;
+  --in: #e9e9eb;
+  --in-text: #1d1d1f;
+  --field: #ffffff;
+  --field-line: #d6d6db;
+  --hover: #e8e8ed;
+  --selected: #0a84ff;
+  --danger: #ff3b30;
+  --success: #30b158;
+  --banner: #fff4d6;
+  --banner-text: #6b4e00;
+  --card: #ffffff;
+  --shadow: 0 10px 40px rgba(0,0,0,.18);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e;
+    --sidebar: #232325;
+    --line: #38383c;
+    --text: #f2f2f7;
+    --muted: #98989f;
+    --in: #3a3a3c;
+    --in-text: #f2f2f7;
+    --field: #2c2c2e;
+    --field-line: #48484a;
+    --hover: #2f2f32;
+    --banner: #3d3214;
+    --banner-text: #ffd76a;
+    --card: #2c2c2e;
+    --shadow: 0 10px 40px rgba(0,0,0,.6);
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.35 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+}
+button { font: inherit; color: inherit; }
+.app { display: flex; height: 100%; }
+
+/* ---------- Barre latérale ---------- */
+.sidebar {
+  width: 340px; min-width: 280px; max-width: 420px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  display: flex; flex-direction: column;
+}
+.side-top { padding: 14px 14px 8px; display: flex; gap: 8px; align-items: center; }
+.side-top h1 { font-size: 22px; font-weight: 700; margin: 0; flex: 1; }
+.icon-btn {
+  width: 34px; height: 34px; border-radius: 8px; border: 0; background: transparent;
+  display: grid; place-items: center; cursor: pointer; color: var(--accent);
+}
+.icon-btn:hover { background: var(--hover); }
+.icon-btn svg { width: 20px; height: 20px; }
+.search { margin: 0 14px 8px; position: relative; }
+.search input {
+  width: 100%; padding: 7px 10px 7px 32px; border-radius: 9px; border: 0;
+  background: var(--hover); color: var(--text); font: inherit; outline: none;
+}
+.search svg { position: absolute; left: 9px; top: 8px; width: 16px; height: 16px; color: var(--muted); }
+.chips { display: flex; gap: 6px; padding: 0 14px 8px; flex-wrap: wrap; }
+.chip {
+  border: 0; border-radius: 14px; padding: 4px 11px; cursor: pointer;
+  background: var(--hover); color: var(--text); font-size: 13px;
+}
+.chip.on { background: var(--accent); color: #fff; }
+.banner {
+  margin: 0 14px 8px; padding: 8px 10px; border-radius: 9px;
+  background: var(--banner); color: var(--banner-text); font-size: 13px;
+  display: flex; gap: 8px; align-items: center;
+}
+.banner.ok { display: none; }
+.banner button { border: 0; background: transparent; color: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; padding: 0; }
+.list { flex: 1; overflow-y: auto; padding: 0 8px 8px; }
+.conv {
+  display: flex; gap: 10px; padding: 9px 8px; border-radius: 10px; cursor: pointer; align-items: center;
+  position: relative;
+}
+.conv:hover { background: var(--hover); }
+.conv.sel { background: var(--selected); color: #fff; }
+.conv.sel .preview, .conv.sel .time { color: rgba(255,255,255,.85); }
+.conv .dot { position: absolute; left: -2px; top: 50%; width: 9px; height: 9px; margin-top: -4px; border-radius: 50%; background: var(--accent); }
+.conv.sel .dot { background: #fff; }
+.conv .main { flex: 1; min-width: 0; }
+.conv .row1 { display: flex; gap: 6px; align-items: baseline; }
+.conv .name { font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.conv .time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.conv .preview {
+  color: var(--muted); font-size: 13px; overflow: hidden; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; word-break: break-word;
+}
+.conv .pin { font-size: 11px; color: var(--muted); }
+.conv.sel .pin { color: #fff; }
+.avatar {
+  width: 44px; height: 44px; border-radius: 50%; flex: none; display: grid; place-items: center;
+  background: linear-gradient(180deg, #a5abb8, #858994); color: #fff; font-weight: 600; font-size: 16px;
+  background-size: cover; background-position: center; overflow: hidden;
+}
+.avatar.small { width: 30px; height: 30px; font-size: 12px; }
+.avatar svg { width: 60%; height: 60%; }
+.empty-list { color: var(--muted); text-align: center; padding: 30px 10px; }
+
+/* ---------- Conversation ---------- */
+.pane { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }
+.pane-head {
+  height: 60px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 16px;
+}
+.pane-head .title { font-weight: 600; font-size: 15px; }
+.pane-head .sub { color: var(--muted); font-size: 12px; }
+.pane-head .grow { flex: 1; min-width: 0; }
+.pane-head .grow > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.to-row { display: flex; align-items: center; gap: 6px; flex: 1; flex-wrap: wrap; position: relative; }
+.to-row label { color: var(--muted); }
+.to-row input { flex: 1; min-width: 160px; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; padding: 6px 0; }
+.recipient { background: var(--accent); color: #fff; border-radius: 12px; padding: 2px 4px 2px 10px; display: inline-flex; gap: 4px; align-items: center; }
+.recipient button { border: 0; background: transparent; color: #fff; cursor: pointer; padding: 0 4px; }
+.suggest {
+  position: absolute; top: 100%; left: 0; right: 0; z-index: 5; background: var(--card); border-radius: 10px;
+  box-shadow: var(--shadow); max-height: 300px; overflow-y: auto; padding: 4px;
+}
+.suggest div { padding: 7px 10px; border-radius: 7px; cursor: pointer; }
+.suggest div:hover, .suggest div.on { background: var(--hover); }
+.suggest small { color: var(--muted); margin-left: 6px; }
+.thread { flex: 1; overflow-y: auto; padding: 14px 18px 8px; user-select: text; }
+.day { text-align: center; color: var(--muted); font-size: 12px; margin: 14px 0 8px; font-weight: 500; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; margin-top: 2px; }
+.msg.out { align-items: flex-end; }
+.msg.gap { margin-top: 10px; }
+.sender { color: var(--muted); font-size: 12px; margin: 0 0 2px 12px; }
+.bubble {
+  max-width: min(520px, 72%); padding: 7px 12px; border-radius: 18px; background: var(--in); color: var(--in-text);
+  white-space: pre-wrap; word-wrap: break-word; overflow-wrap: anywhere; position: relative; font-size: 14.5px;
+}
+.msg.out .bubble { background: var(--out); color: var(--out-text); }
+.msg.failed .bubble { opacity: .75; }
+.bubble a { color: inherit; text-decoration: underline; cursor: pointer; }
+.bubble.media { padding: 0; background: transparent !important; }
+.bubble img, .bubble video { display: block; max-width: 320px; max-height: 360px; border-radius: 16px; cursor: zoom-in; }
+.bubble audio { display: block; width: 280px; }
+.bubble .file { padding: 7px 12px; border-radius: 18px; background: var(--in); color: var(--in-text); }
+.msg.out .bubble .file { background: var(--out); color: var(--out-text); }
+.bubble .ph { width: 220px; height: 160px; border-radius: 16px; background: var(--hover); display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.quote { font-size: 12px; color: var(--muted); border-left: 2px solid var(--line); padding: 0 8px; margin: 2px 6px 3px; max-width: 60%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reactions {
+  position: absolute; top: -12px; right: -8px; background: var(--card); border-radius: 12px; padding: 1px 6px;
+  font-size: 13px; box-shadow: 0 1px 4px rgba(0,0,0,.25);
+}
+.msg.out .reactions { right: auto; left: -8px; }
+.status { font-size: 11px; color: var(--muted); margin: 2px 6px 0; }
+.status.err { color: var(--danger); }
+.time-hint { font-size: 11px; color: var(--muted); margin: 0 6px; display: none; }
+.msg:hover .time-hint { display: block; }
+.placeholder { flex: 1; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 20px; }
+.placeholder .big { font-size: 17px; color: var(--text); font-weight: 600; margin-bottom: 4px; }
+
+/* ---------- Zone de saisie ---------- */
+.composer { padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 6px; }
+.attachments { display: flex; gap: 8px; flex-wrap: wrap; }
+.attachments .thumb { position: relative; }
+.attachments img { height: 70px; border-radius: 10px; display: block; }
+.attachments button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #555; color: #fff; cursor: pointer; font-size: 12px; line-height: 20px; padding: 0; }
+.compose-row { display: flex; gap: 8px; align-items: flex-end; }
+.field {
+  flex: 1; display: flex; align-items: flex-end; border: 1px solid var(--field-line); border-radius: 20px;
+  background: var(--field); padding: 3px 4px 3px 12px;
+}
+.field textarea {
+  flex: 1; border: 0; outline: none; resize: none; background: transparent; color: var(--text);
+  font: inherit; font-size: 14.5px; padding: 6px 0; max-height: 160px; min-height: 22px; line-height: 1.35;
+}
+.send {
+  width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; cursor: pointer;
+  display: grid; place-items: center; flex: none; margin-bottom: 1px;
+}
+.send:disabled { background: var(--line); cursor: default; }
+.send svg { width: 16px; height: 16px; }
+.sim {
+  border: 1px solid var(--field-line); background: var(--field); border-radius: 15px; padding: 0 10px; height: 30px;
+  cursor: pointer; font-size: 12px; font-weight: 600; color: var(--accent); flex: none; margin-bottom: 4px;
+}
+.attach { margin-bottom: 2px; }
+.drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
+
+/* ---------- Fenêtres ---------- */
+.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: grid; place-items: center; z-index: 20; }
+.overlay.viewer { background: rgba(0,0,0,.85); cursor: zoom-out; }
+.overlay.viewer img { max-width: 92vw; max-height: 92vh; border-radius: 6px; }
+.dialog { background: var(--card); border-radius: 14px; box-shadow: var(--shadow); width: min(440px, 92vw); padding: 20px; max-height: 90vh; overflow-y: auto; }
+.dialog h2 { margin: 0 0 4px; font-size: 18px; }
+.dialog p { margin: 6px 0; color: var(--muted); }
+.setting { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.setting > span:first-child { flex: 1; }
+.switch { position: relative; width: 42px; height: 24px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch i { position: absolute; inset: 0; background: var(--line); border-radius: 12px; cursor: pointer; transition: .15s; }
+.switch i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: .15s; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.switch input:checked + i { background: var(--success); }
+.switch input:checked + i::after { left: 20px; }
+.btn { border: 0; border-radius: 9px; padding: 8px 14px; cursor: pointer; background: var(--accent); color: #fff; font-weight: 600; }
+.btn.secondary { background: var(--hover); color: var(--text); }
+.btn.danger { background: transparent; color: var(--danger); padding-left: 0; }
+.btn:disabled { opacity: .5; cursor: default; }
+.actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+
+/* ---------- Association ---------- */
+.setup { flex: 1; overflow-y: auto; display: grid; place-items: center; padding: 30px; background: var(--sidebar); }
+.setup .card { background: var(--card); border-radius: 16px; box-shadow: var(--shadow); width: min(560px, 100%); padding: 28px; user-select: text; }
+.setup h1 { margin: 10px 0 4px; font-size: 24px; }
+.setup .logo { width: 64px; height: 64px; }
+.steps { margin: 16px 0; padding: 0; list-style: none; counter-reset: s; }
+.steps li { counter-increment: s; position: relative; padding: 6px 0 10px 36px; }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: 4px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 13px; font-weight: 700; }
+.steps b { font-weight: 600; }
+.devices { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.device { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); cursor: pointer; }
+.device.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.device small { color: var(--muted); }
+.code-input { font-size: 28px; letter-spacing: 8px; text-align: center; width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--field-line); background: var(--field); color: var(--text); font-family: "Segoe UI", system-ui; outline: none; }
+.code-input:focus { border-color: var(--accent); }
+.error { color: var(--danger); margin-top: 8px; min-height: 1em; }
+.link { color: var(--accent); cursor: pointer; text-decoration: underline; background: none; border: 0; padding: 0; }
+.hidden { display: none !important; }
+.spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; display: inline-block; animation: spin .8s linear infinite; vertical-align: -2px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-compose" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="8.5" cy="10" r="1.6" fill="currentColor"/><path d="M4 17l5-5 4 4 2.5-2.5L20 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+  <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7z" fill="currentColor"/></symbol>
+  <symbol id="i-group" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.3" fill="currentColor"/><circle cx="16.5" cy="9.5" r="2.7" fill="currentColor" opacity=".8"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6z" fill="currentColor"/><path d="M14.5 14.3c3.3-.5 7 1.4 7 5.7h-4.4" fill="currentColor" opacity=".8"/></symbol>
+  <symbol id="i-logo" viewBox="0 0 108 108"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4FA8FF"/><stop offset="1" stop-color="#0A6CFF"/></linearGradient></defs><rect width="108" height="108" rx="24" fill="url(#lg)"/><path fill="#fff" fill-opacity=".7" d="M60,34c9.9,0 18,6.5 18,14.5c0,4.2 -2.2,8 -5.8,10.6l1.3,5.4l-5.6,-3c-2.4,0.9 -5.1,1.5 -7.9,1.5c-0.3,0 -0.6,0 -0.9,0c1.2,-2.2 1.9,-4.6 1.9,-7.2c0,-8.8 -7.6,-16.1 -17.7,-17.7C46.6,35.3 53,34 60,34z"/><path fill="#fff" d="M46,41c10.5,0 19,7 19,15.5S56.5,72 46,72c-2.6,0 -5.1,-0.4 -7.4,-1.2l-7.8,3.9l1.8,-6.7C28.9,65.2 27,61 27,56.5C27,48 35.5,41 46,41z"/></symbol>
+</svg>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ Liaison avec l'application Windows
+const host = window.chrome && window.chrome.webview;
+let nextId = 0;
+const waiting = new Map();
+
+function call(type, extra = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++nextId;
+    waiting.set(id, { resolve, reject });
+    host.postMessage(Object.assign({ type, id }, extra));
+  });
+}
+const phone = (op, params = {}) => call("req", { req: Object.assign({ op }, params) });
+
+host.addEventListener("message", (e) => {
+  const m = e.data;
+  if (m.type === "res") {
+    const w = waiting.get(m.id);
+    if (!w) return;
+    waiting.delete(m.id);
+    if (m.ok) w.resolve(m.data); else w.reject(new Error(m.error || "Erreur"));
+  } else if (m.type === "state") {
+    onState(m);
+  } else if (m.type === "event") {
+    onPhoneEvent(m.event);
+  } else if (m.type === "open") {
+    openConversation(m.key);
+  }
+});
+
+// ------------------------------------------------------------------ État
+const S = {
+  link: "connecting", detail: null, phoneName: null, everConnected: false,
+  sims: [], conversations: [], loaded: false,
+  current: null,          // clé de la conversation ouverte, ou "new"
+  messages: new Map(),    // clé → liste
+  attachments: new Map(), // id → URL de données
+  photos: new Map(),      // numéro → URL de données ou null
+  contacts: null,
+  filter: "all", search: "",
+  recipients: [],
+  pending: [],            // photos à envoyer {mime, data, url}
+  simChoice: new Map(),   // clé → subId choisi
+  settings: {},
+  pairing: { devices: null, selected: null, busy: false, error: "" },
+};
+
+// ------------------------------------------------------------------ Outils
+const $ = (sel, root = document) => root.querySelector(sel);
+// replaceChildren ignore les éléments absents (null), comme el().
+const nativeReplace = Element.prototype.replaceChildren;
+Element.prototype.replaceChildren = function (...kids) {
+  return nativeReplace.apply(this, kids.flat().filter((k) => k != null && k !== false));
+};
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "html") n.innerHTML = v;
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return n;
+}
+function icon(name) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const u = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  u.setAttribute("href", "#i-" + name);
+  s.append(u);
+  return s;
+}
+function singleKey(a) {
+  const digits = a.replace(/\D/g, "");
+  return digits.length >= 9 && !/\p{L}/u.test(a) ? digits.slice(-9) : a.trim().toLowerCase();
+}
+function threadKey(addresses) {
+  const parts = addresses.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length <= 1) return singleKey(addresses);
+  return [...new Set(parts.map(singleKey))].sort().join(",");
+}
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+function hhmm(d) { return d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }); }
+function shortDate(ms) {
+  const d = new Date(ms), now = new Date();
+  if (sameDay(d, now)) return hhmm(d);
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (sameDay(d, y)) return "Hier";
+  if (now - d < 6 * 864e5) return d.toLocaleDateString("fr-FR", { weekday: "long" });
+  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+function dayLabel(ms) {
+  const d = new Date(ms), now = new Date();
+  if (sameDay(d, now)) return "Aujourd'hui " + hhmm(d);
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (sameDay(d, y)) return "Hier " + hhmm(d);
+  const opts = { weekday: "long", day: "numeric", month: "long" };
+  if (d.getFullYear() !== now.getFullYear()) opts.year = "numeric";
+  return d.toLocaleDateString("fr-FR", opts) + " à " + hhmm(d);
+}
+function initials(name) {
+  if (!name || /^[+\d\s().-]+$/.test(name)) return null;
+  const words = name.split(/\s+/).filter((w) => /\p{L}/u.test(w));
+  return ((words[0] || "")[0] || "").toUpperCase() + ((words[1] || "")[0] || "").toUpperCase() || null;
+}
+function mimeLabel(mime) {
+  if (!mime) return "";
+  if (mime.startsWith("image/")) return "Photo";
+  if (mime.startsWith("video/")) return "Vidéo";
+  if (mime.startsWith("audio/")) return "Message vocal";
+  if (mime.includes("vcard")) return "Fiche contact";
+  return "Pièce jointe";
+}
+function linkify(text) {
+  const frag = document.createDocumentFragment();
+  const re = /\b((?:https?:\/\/|www\.)[^\s<]+[^\s<.,;:!?)»"'])/gi;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    frag.append(text.slice(last, m.index));
+    const url = m[1].startsWith("http") ? m[1] : "https://" + m[1];
+    frag.append(el("a", { onclick: (e) => { e.preventDefault(); call("openUrl", { url }); } }, m[1]));
+    last = m.index + m[1].length;
+  }
+  frag.append(text.slice(last));
+  return frag;
+}
+function tabOf(c) {
+  const i = S.sims.findIndex((s) => s.subId === c.subId);
+  return S.sims.length ? S.sims[Math.max(i, 0)].subId : null;
+}
+function conversation(key) { return S.conversations.find((c) => c.key === key); }
+function contactName(number) {
+  if (!S.contacts) return null;
+  const k = singleKey(number);
+  const c = S.contacts.find((x) => singleKey(x.number) === k);
+  return c ? c.name : null;
+}
+function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+// ------------------------------------------------------------------ Données du téléphone
+async function loadAll() {
+  try {
+    const info = await phone("info");
+    S.phoneName = info.phone;
+    S.sims = info.sims || [];
+  } catch (e) { /* réessayé au prochain changement */ }
+  await loadConversations();
+  if (S.current && S.current !== "new") loadMessages(S.current);
+  if (!S.contacts) phone("contacts").then((c) => { S.contacts = c; }).catch(() => {});
+}
+async function loadConversations() {
+  try {
+    S.conversations = await phone("conversations");
+    S.loaded = true;
+    renderList();
+    renderHead();
+    const unread = S.conversations.filter((c) => !c.archived && !c.unknown).reduce((n, c) => n + c.unread, 0);
+    host.postMessage({ type: "unread", count: unread });
+  } catch (e) { /* hors ligne */ }
+}
+const reloadSoon = debounce(() => {
+  loadConversations();
+  if (S.current && S.current !== "new") loadMessages(S.current);
+}, 250);
+
+async function loadMessages(key) {
+  try {
+    const res = await phone("messages", { key });
+    S.messages.set(key, res.messages);
+    if (S.current === key) renderThread();
+    const c = conversation(key);
+    if (c && c.unread > 0 && document.hasFocus()) markRead(key);
+  } catch (e) {
+    if (S.current === key && !S.messages.has(key)) renderThread(e.message);
+  }
+}
+function markRead(key) {
+  const c = conversation(key);
+  if (c) c.unread = 0;
+  renderList();
+  phone("read", { key }).catch(() => {});
+}
+function photoFor(address) {
+  if (S.photos.has(address)) return S.photos.get(address);
+  S.photos.set(address, null);
+  phone("photo", { address }).then((r) => {
+    if (r && r.data) {
+      S.photos.set(address, "data:image/jpeg;base64," + r.data);
+      renderList();
+      renderHead();
+    }
+  }).catch(() => S.photos.delete(address));
+  return null;
+}
+function attachmentUrl(a, onReady) {
+  if (S.attachments.has(a.id)) return S.attachments.get(a.id);
+  S.attachments.set(a.id, null);
+  phone("attachment", { id: a.id }).then((r) => {
+    S.attachments.set(a.id, "data:" + a.mime + ";base64," + r.data);
+    onReady();
+  }).catch(() => S.attachments.delete(a.id));
+  return null;
+}
+
+// ------------------------------------------------------------------ Événements
+function onState(m) {
+  const was = S.link;
+  S.link = m.state;
+  S.detail = m.detail;
+  if (m.phone) S.phoneName = m.phone;
+  if (m.state === "connected") {
+    S.everConnected = true;
+    if (was !== "connected") loadAll();
+  }
+  render();
+}
+function onPhoneEvent(e) {
+  if (e.event === "changed") reloadSoon();
+  if (e.event === "incoming" && S.current === e.key && document.hasFocus()) {
+    setTimeout(() => markRead(e.key), 400);
+  }
+}
+window.addEventListener("focus", () => {
+  if (S.current && S.current !== "new") {
+    const c = conversation(S.current);
+    if (c && c.unread > 0) markRead(S.current);
+  }
+});
+
+// ------------------------------------------------------------------ Affichage
+function render() {
+  const app = $("#app");
+  if (S.link === "unpaired") {
+    if (!$(".setup")) { app.replaceChildren(setupView()); }
+    else renderSetup();
+    return;
+  }
+  if (!$(".sidebar")) {
+    app.replaceChildren(sidebarView(), el("div", { class: "pane", id: "pane" }));
+    renderPane();
+  }
+  renderBanner();
+  renderList();
+}
+
+function sidebarView() {
+  return el("div", { class: "sidebar" },
+    el("div", { class: "side-top" },
+      el("h1", {}, "Messages"),
+      el("button", { class: "icon-btn", title: "Réglages", onclick: openSettings }, icon("gear")),
+      el("button", { class: "icon-btn", title: "Nouveau message (Ctrl+N)", onclick: () => openConversation("new") }, icon("compose")),
+    ),
+    el("div", { class: "search" }, icon("search"),
+      el("input", { id: "search", placeholder: "Rechercher", oninput: (e) => { S.search = e.target.value; renderList(); } })),
+    el("div", { class: "banner ok", id: "banner" }),
+    el("div", { class: "chips", id: "chips" }),
+    el("div", { class: "list", id: "list" }),
+  );
+}
+
+function renderBanner() {
+  const b = $("#banner");
+  if (!b) return;
+  const map = {
+    connecting: [S.everConnected ? "Reconnexion au téléphone…" : "Connexion au téléphone…", true],
+    offline: ["Téléphone non relié. " + (S.detail || ""), false],
+    nobluetooth: [S.detail || "Bluetooth indisponible sur ce PC.", false],
+  };
+  const v = map[S.link];
+  b.className = "banner" + (v ? "" : " ok");
+  if (!v) return;
+  b.replaceChildren(
+    v[1] ? el("span", { class: "spinner" }) : null,
+    el("span", { style: "flex:1" }, v[0]),
+    v[1] ? null : el("button", { onclick: () => { call("retry"); S.link = "connecting"; renderBanner(); } }, "Réessayer"),
+  );
+}
+
+function filteredConversations() {
+  const q = S.search.trim().toLowerCase();
+  return S.conversations.filter((c) => {
+    if (q) {
+      return (c.name + " " + c.address + " " + c.lastBody).toLowerCase().includes(q);
+    }
+    if (S.filter === "archived") return c.archived;
+    if (S.filter === "unknown") return c.unknown && !c.archived;
+    if (c.archived || c.unknown) return false;
+    if (S.filter === "all") return true;
+    return tabOf(c) === S.filter;
+  });
+}
+
+function renderChips() {
+  const chips = $("#chips");
+  if (!chips) return;
+  const list = [["all", "Tous"]];
+  if (S.sims.length > 1) S.sims.forEach((s) => list.push([s.subId, s.tab]));
+  if (S.conversations.some((c) => c.unknown && !c.archived)) list.push(["unknown", "Inconnus"]);
+  if (S.conversations.some((c) => c.archived)) list.push(["archived", "Archivées"]);
+  if (!list.some(([k]) => k === S.filter)) S.filter = "all";
+  chips.replaceChildren(...list.map(([k, label]) => {
+    const unread = S.conversations.filter((c) => !c.archived && !c.unknown && (k === "all" || tabOf(c) === k) && typeof k === "number").reduce((n, c) => n + c.unread, 0);
+    return el("button", { class: "chip" + (S.filter === k ? " on" : ""), onclick: () => { S.filter = k; renderList(); } },
+      label + (unread ? " · " + unread : ""));
+  }));
+  chips.classList.toggle("hidden", list.length < 2 || !!S.search.trim());
+}
+
+function avatarFor(c, small) {
+  const div = el("div", { class: "avatar" + (small ? " small" : "") });
+  if (c.group) { div.append(icon("group")); return div; }
+  const url = photoFor(c.address);
+  if (url) { div.style.backgroundImage = `url(${url})`; return div; }
+  const ini = initials(c.name);
+  if (ini) div.textContent = ini; else div.append(icon("person"));
+  return div;
+}
+
+function previewOf(c) {
+  let text = c.lastBody || mimeLabel(c.lastMime) || "";
+  if (c.lastOutgoing && text) text = "Vous : " + text;
+  return text;
+}
+
+function renderList() {
+  renderChips();
+  const list = $("#list");
+  if (!list) return;
+  if (!S.loaded) {
+    list.replaceChildren(el("div", { class: "empty-list" }, S.link === "connected" ? "Chargement…" : "Les conversations apparaîtront ici dès que le téléphone sera relié."));
+    return;
+  }
+  const items = filteredConversations();
+  if (!items.length) {
+    list.replaceChildren(el("div", { class: "empty-list" }, S.search ? "Aucun résultat" : "Aucune conversation"));
+    return;
+  }
+  list.replaceChildren(...items.map((c) => el("div", {
+    class: "conv" + (S.current === c.key ? " sel" : ""),
+    onclick: () => openConversation(c.key),
+  },
+    c.unread > 0 ? el("span", { class: "dot" }) : null,
+    avatarFor(c),
+    el("div", { class: "main" },
+      el("div", { class: "row1" },
+        el("span", { class: "name" }, c.name),
+        c.pinned ? el("span", { class: "pin", title: "Épinglée" }, "📌") : null,
+        c.muted ? el("span", { class: "pin", title: "Sourdine" }, "🔕") : null,
+        el("span", { class: "time" }, shortDate(c.lastDate))),
+      el("div", { class: "preview" }, c.draft ? "Brouillon : " + c.draft : previewOf(c)),
+    ),
+  )));
+}
+
+function openConversation(key) {
+  if (!key) return;
+  S.current = key;
+  S.pending = [];
+  if (key === "new") S.recipients = [];
+  host.postMessage({ type: "active", key: key === "new" ? null : key });
+  if (!$("#pane")) render();
+  renderPane();
+  renderList();
+  if (key !== "new") {
+    loadMessages(key);
+    const c = conversation(key);
+    if (c && c.unread > 0) markRead(key);
+  }
+}
+
+function renderPane() {
+  const pane = $("#pane");
+  if (!pane) return;
+  if (!S.current) {
+    pane.replaceChildren(el("div", { class: "placeholder" }, el("div", {},
+      el("div", { class: "big" }, S.link === "connected" ? "Choisissez une conversation" : "Bulles"),
+      S.link === "connected" ? "ou écrivez un nouveau message avec le crayon en haut à gauche." : "En attente du téléphone…")));
+    return;
+  }
+  pane.replaceChildren(
+    el("div", { class: "pane-head", id: "head" }),
+    el("div", { class: "thread", id: "thread" }),
+    composerView(),
+  );
+  renderHead();
+  renderThread();
+  setTimeout(() => (S.current === "new" ? $("#to") : $("#text"))?.focus(), 0);
+}
+
+function renderHead() {
+  const head = $("#head");
+  if (!head) return;
+  if (S.current === "new") {
+    if (head.querySelector("#to")) return;
+    const input = el("input", { id: "to", placeholder: "Nom ou numéro", autocomplete: "off" });
+    const row = el("div", { class: "to-row" }, el("label", {}, "À :"));
+    const chipsBox = el("span", { id: "recips", style: "display:contents" });
+    const suggest = el("div", { class: "suggest hidden" });
+    row.append(chipsBox, input, suggest);
+    head.replaceChildren(row);
+    let matches = [], active = 0;
+    const drawRecipients = () => chipsBox.replaceChildren(...S.recipients.map((r, i) =>
+      el("span", { class: "recipient" }, r.name || r.number,
+        el("button", { title: "Retirer", onclick: () => { S.recipients.splice(i, 1); drawRecipients(); input.focus(); } }, "×"))));
+    const add = (r) => {
+      if (!S.recipients.some((x) => singleKey(x.number) === singleKey(r.number))) S.recipients.push(r);
+      input.value = ""; suggest.classList.add("hidden"); drawRecipients(); input.focus();
+    };
+    const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    const update = () => {
+      const q = input.value.trim();
+      if (!q || !S.contacts) { suggest.classList.add("hidden"); return; }
+      const words = norm(q).split(/\s+/);
+      const digits = q.replace(/\D/g, "");
+      matches = S.contacts.filter((c) => words.every((w) => norm(c.name).includes(w)) ||
+        (digits.length >= 2 && c.number.replace(/\D/g, "").replace(/^33/, "0").includes(digits.replace(/^33/, "0")))).slice(0, 30);
+      active = 0;
+      suggest.replaceChildren(...matches.map((c, i) => el("div", { class: i === 0 ? "on" : "", onmousedown: (e) => { e.preventDefault(); add(c); } },
+        c.name, el("small", {}, c.number + (c.label ? " · " + c.label : "")))));
+      suggest.classList.toggle("hidden", !matches.length);
+    };
+    input.addEventListener("input", update);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!matches.length) return;
+        active = (active + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+        [...suggest.children].forEach((d, i) => d.classList.toggle("on", i === active));
+      } else if (e.key === "Enter" || e.key === "," || e.key === ";") {
+        e.preventDefault();
+        if (matches.length && !suggest.classList.contains("hidden")) add(matches[active]);
+        else if (/\d{3,}/.test(input.value)) add({ number: input.value.trim(), name: contactName(input.value.trim()) });
+        else if (e.key === "Enter" && !input.value.trim() && S.recipients.length) $("#text").focus();
+      } else if (e.key === "Backspace" && !input.value && S.recipients.length) {
+        S.recipients.pop(); drawRecipients();
+      }
+    });
+    input.addEventListener("blur", () => setTimeout(() => {
+      suggest.classList.add("hidden");
+      if (/\d{3,}/.test(input.value)) add({ number: input.value.trim(), name: contactName(input.value.trim()) });
+    }, 120));
+    drawRecipients();
+    if (!S.contacts) phone("contacts").then((c) => { S.contacts = c; update(); }).catch(() => {});
+    return;
+  }
+  const c = conversation(S.current);
+  if (!c) { head.replaceChildren(el("div", { class: "grow" }, el("div", { class: "title" }, "Conversation"))); return; }
+  const sim = S.sims.length > 1 ? S.sims.find((s) => s.subId === tabOf(c)) : null;
+  head.replaceChildren(
+    avatarFor(c, true),
+    el("div", { class: "grow" },
+      el("div", { class: "title" }, c.name),
+      el("div", { class: "sub" }, (c.group ? c.address.split(",").length + " participants" : (c.name !== c.address ? c.address : "")) + (sim ? (c.group || c.name !== c.address ? " · " : "") + sim.tab : ""))),
+  );
+}
+
+function statusLabel(m) {
+  switch (m.status) {
+    case 1: return ["Envoi…", false];
+    case 2: return ["Envoyé", false];
+    case 3: return ["Distribué", false];
+    case 4: return ["Échec de l'envoi", true];
+    case 5: return ["Programmé : " + dayLabel(m.date).toLowerCase(), false];
+    default: return null;
+  }
+}
+
+function attachmentView(m, a, rerender) {
+  if (a.mime.startsWith("image/") || a.mime.startsWith("video/") || a.mime.startsWith("audio/")) {
+    const url = attachmentUrl(a, rerender);
+    if (!url) return el("div", { class: "ph" }, el("span", { class: "spinner" }));
+    if (a.mime.startsWith("image/")) return el("img", { src: url, alt: "Photo", onclick: () => viewImage(url), onload: keepBottom });
+    if (a.mime.startsWith("video/")) return el("video", { src: url, controls: true });
+    return el("audio", { src: url, controls: true });
+  }
+  return el("div", { class: "file" }, "📎 " + mimeLabel(a.mime));
+}
+
+let stickToBottom = true;
+function keepBottom() {
+  const t = $("#thread");
+  if (t && stickToBottom) t.scrollTop = t.scrollHeight;
+}
+
+function renderThread(error) {
+  const thread = $("#thread");
+  if (!thread || S.current === "new") { if (thread) thread.replaceChildren(); return; }
+  const list = S.messages.get(S.current);
+  if (!list) {
+    thread.replaceChildren(el("div", { class: "placeholder" }, error ? error : el("span", { class: "spinner" })));
+    return;
+  }
+  stickToBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80 || thread.dataset.key !== S.current;
+  thread.dataset.key = S.current;
+  const c = conversation(S.current);
+  const nodes = [];
+  let prev = null;
+  const lastOut = [...list].reverse().find((m) => m.outgoing);
+  const rerender = debounce(() => renderThread(), 50);
+  for (const m of list) {
+    const newDay = !prev || m.date - prev.date > 3600e3 || !sameDay(new Date(m.date), new Date(prev.date));
+    if (newDay) nodes.push(el("div", { class: "day" }, dayLabel(m.date)));
+    const sameSender = prev && !newDay && prev.outgoing === m.outgoing && prev.sender === m.sender && m.date - prev.date < 300e3;
+    const wrap = el("div", { class: "msg" + (m.outgoing ? " out" : "") + (sameSender ? "" : " gap") + (m.status === 4 ? " failed" : "") });
+    if (c && c.group && !m.outgoing && !sameSender && m.senderName) wrap.append(el("div", { class: "sender" }, m.senderName));
+    if (m.replyBody) wrap.append(el("div", { class: "quote" }, "↪ " + m.replyBody));
+    for (const a of m.attachments) wrap.append(el("div", { class: "bubble media" }, attachmentView(m, a, rerender)));
+    if (m.kind === 2) wrap.append(el("div", { class: "bubble" }, el("i", {}, "MMS en cours de téléchargement sur le téléphone…")));
+    if (m.body) {
+      const b = el("div", { class: "bubble" }, linkify(m.body));
+      wrap.append(b);
+    }
+    if (m.reactions && m.reactions.length) {
+      const target = wrap.querySelector(".bubble:last-of-type") || wrap;
+      target.append(el("span", { class: "reactions" }, m.reactions.map((r) => r.emoji).join("")));
+    }
+    wrap.append(el("div", { class: "time-hint" }, hhmm(new Date(m.date))));
+    const st = m.outgoing ? statusLabel(m) : null;
+    if (st && (m === lastOut || st[1] || m.status === 5 || m.status === 1)) wrap.append(el("div", { class: "status" + (st[1] ? " err" : "") }, st[0]));
+    nodes.push(wrap);
+    prev = m;
+  }
+  if (!nodes.length) nodes.push(el("div", { class: "placeholder" }, "Aucun message"));
+  thread.replaceChildren(...nodes);
+  keepBottom();
+}
+
+// ------------------------------------------------------------------ Saisie et envoi
+function currentSim() {
+  if (S.sims.length < 2) return null;
+  const key = S.current;
+  if (S.simChoice.has(key)) return S.simChoice.get(key);
+  const c = conversation(key);
+  if (c && c.subId != null) return c.subId;
+  if (typeof S.filter === "number") return S.filter;
+  return S.sims[0].subId;
+}
+
+function composerView() {
+  const text = el("textarea", { id: "text", rows: 1, placeholder: "Message" });
+  const send = el("button", { class: "send", title: "Envoyer (Entrée)", disabled: true }, icon("up"));
+  const file = el("input", { type: "file", accept: "image/*", multiple: true, class: "hidden" });
+  const thumbs = el("div", { class: "attachments" });
+  const simBtn = el("button", { class: "sim", title: "SIM utilisée pour envoyer" });
+  const drawSim = () => {
+    const id = currentSim();
+    const s = S.sims.find((x) => x.subId === id);
+    simBtn.classList.toggle("hidden", !s);
+    if (s) simBtn.textContent = s.tab;
+  };
+  simBtn.addEventListener("click", () => {
+    const i = S.sims.findIndex((x) => x.subId === currentSim());
+    S.simChoice.set(S.current, S.sims[(i + 1) % S.sims.length].subId);
+    drawSim();
+  });
+  const refresh = () => {
+    send.disabled = !(text.value.trim() || S.pending.length);
+    text.style.height = "auto";
+    text.style.height = Math.min(text.scrollHeight, 160) + "px";
+    thumbs.replaceChildren(...S.pending.map((p, i) => el("div", { class: "thumb" }, el("img", { src: p.url }),
+      el("button", { title: "Retirer", onclick: () => { S.pending.splice(i, 1); refresh(); } }, "×"))));
+  };
+  const addFiles = async (files) => {
+    for (const f of files) {
+      if (!f.type.startsWith("image/")) continue;
+      try { S.pending.push(await shrinkImage(f)); } catch (e) { toast("Photo illisible"); }
+    }
+    refresh();
+  };
+  file.addEventListener("change", () => { addFiles([...file.files]); file.value = ""; });
+  text.addEventListener("input", refresh);
+  text.addEventListener("paste", (e) => {
+    const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); addFiles(files); }
+  });
+  text.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); doSend(); }
+  });
+  const doSend = async () => {
+    const body = text.value.trim();
+    if (!body && !S.pending.length) return;
+    let address;
+    if (S.current === "new") {
+      const typed = $("#to")?.value.trim();
+      if (typed && /\d{3,}/.test(typed)) S.recipients.push({ number: typed });
+      if (!S.recipients.length) { toast("Ajoutez un destinataire"); $("#to")?.focus(); return; }
+      address = S.recipients.map((r) => r.number).join(",");
+    } else {
+      address = conversation(S.current)?.address;
+      if (!address) return;
+    }
+    const images = S.pending.map((p) => ({ mime: p.mime, data: p.data }));
+    const subId = currentSim();
+    send.disabled = true;
+    try {
+      await phone("send", { address, body, subId, images }, images.length ? 120000 : 30000);
+      text.value = "";
+      S.pending = [];
+      refresh();
+      if (S.current === "new") {
+        const key = threadKey(address);
+        if (subId != null) S.simChoice.set(key, subId);
+        openConversation(key);
+      }
+      reloadSoon();
+    } catch (e) {
+      toast("Envoi impossible : " + e.message);
+      refresh();
+    }
+  };
+  send.addEventListener("click", doSend);
+  const root = el("div", { class: "composer" }, thumbs,
+    el("div", { class: "compose-row" },
+      el("button", { class: "icon-btn attach", title: "Ajouter une photo", onclick: () => file.click() }, icon("photo")),
+      simBtn,
+      el("div", { class: "field" }, text, send),
+      file));
+  root.addEventListener("dragover", (e) => { e.preventDefault(); root.classList.add("drop"); });
+  root.addEventListener("dragleave", () => root.classList.remove("drop"));
+  root.addEventListener("drop", (e) => { e.preventDefault(); root.classList.remove("drop"); addFiles([...e.dataTransfer.files]); });
+  setTimeout(() => { drawSim(); refresh(); }, 0);
+  return root;
+}
+
+/** Réduit la photo (1600 px max, JPEG) avant de l'envoyer au téléphone par Bluetooth. */
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      const data = canvas.toDataURL("image/jpeg", 0.85);
+      URL.revokeObjectURL(url);
+      resolve({ mime: "image/jpeg", data: data.split(",")[1], url: data });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("image")); };
+    img.src = url;
+  });
+}
+
+function toast(text) {
+  const t = el("div", { style: "position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#333;color:#fff;padding:9px 16px;border-radius:10px;z-index:30;box-shadow:var(--shadow);max-width:80vw" }, text);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 3500);
+}
+
+function viewImage(url) {
+  const o = el("div", { class: "overlay viewer", onclick: () => o.remove() }, el("img", { src: url }));
+  document.body.append(o);
+}
+
+// ------------------------------------------------------------------ Réglages
+function switchRow(label, key) {
+  const input = el("input", { type: "checkbox" });
+  input.checked = !!S.settings[key];
+  input.addEventListener("change", async () => {
+    try { S.settings = await call("setSetting", { key, value: input.checked }); } catch (e) { input.checked = !input.checked; toast(e.message); }
+  });
+  return el("label", { class: "setting" }, el("span", {}, label), el("span", { class: "switch" }, input, el("i")));
+}
+
+async function openSettings() {
+  try { S.settings = await call("settings"); } catch (e) { /* valeurs précédentes */ }
+  const linked = S.link === "connected";
+  const o = el("div", { class: "overlay", onclick: (e) => { if (e.target === o) o.remove(); } });
+  const forget = el("button", { class: "btn danger", onclick: async () => {
+    if (forget.dataset.confirm !== "1") { forget.dataset.confirm = "1"; forget.textContent = "Confirmer la dissociation"; return; }
+    await call("forget");
+    o.remove();
+    S.conversations = []; S.loaded = false; S.current = null; S.messages.clear();
+  } }, "Dissocier ce téléphone");
+  o.append(el("div", { class: "dialog" },
+    el("h2", {}, "Réglages"),
+    el("p", {}, (S.phoneName ? S.phoneName + " · " : "") + (linked ? "relié par Bluetooth" : "non relié pour l'instant")),
+    switchRow("Lancer Bulles à l'ouverture de Windows", "autostart"),
+    switchRow("Notifications des nouveaux messages", "notifications"),
+    switchRow("Afficher le contenu dans les notifications", "preview"),
+    el("p", { style: "font-size:12px" }, "Les messages restent sur le téléphone : ce PC les affiche par une liaison Bluetooth chiffrée, sans Internet. Fermer la fenêtre garde Bulles ouvert près de l'horloge pour recevoir les messages."),
+    el("div", { class: "actions", style: "justify-content:space-between" }, forget,
+      el("button", { class: "btn", onclick: () => o.remove() }, "OK")),
+  ));
+  document.body.append(o);
+}
+
+// ------------------------------------------------------------------ Association
+function setupView() {
+  const wrap = el("div", { class: "setup" });
+  wrap.append(el("div", { class: "card", id: "setup-card" }));
+  setTimeout(() => { renderSetup(); loadDevices(); }, 0);
+  return wrap;
+}
+
+async function loadDevices() {
+  S.pairing.devices = null;
+  renderSetup();
+  try { S.pairing.devices = await call("devices"); } catch (e) { S.pairing.devices = []; S.pairing.error = "Bluetooth indisponible : " + e.message; }
+  if (S.pairing.devices.length === 1) S.pairing.selected = S.pairing.devices[0];
+  renderSetup();
+}
+
+function renderSetup() {
+  const card = $("#setup-card");
+  if (!card) return;
+  const P = S.pairing;
+  const codeValue = $("#code")?.value || "";
+  const devices = P.devices == null
+    ? el("div", { class: "device" }, el("span", { class: "spinner" }), "Recherche des appareils Bluetooth associés…")
+    : P.devices.length
+      ? P.devices.map((d) => el("div", { class: "device" + (P.selected && P.selected.address === d.address ? " on" : ""), onclick: () => { P.selected = d; renderSetup(); } },
+          el("span", { style: "flex:1" }, d.name || "Appareil sans nom"), P.selected && P.selected.address === d.address ? "✓" : ""))
+      : el("div", { class: "device" }, "Aucun appareil Bluetooth associé à ce PC.");
+  const code = el("input", { id: "code", class: "code-input", inputmode: "numeric", maxlength: 7, placeholder: "000000", autocomplete: "off" });
+  code.value = codeValue;
+  const go = el("button", { class: "btn", disabled: P.busy || !P.selected }, P.busy ? "Association…" : "Associer");
+  const submit = async () => {
+    const digits = code.value.replace(/\D/g, "");
+    if (!P.selected) { P.error = "Choisissez d'abord votre téléphone."; renderSetup(); return; }
+    if (digits.length !== 6) { P.error = "Tapez les 6 chiffres affichés sur le téléphone."; renderSetup(); return; }
+    P.busy = true; P.error = ""; renderSetup();
+    try {
+      await call("pair", { address: P.selected.address, name: P.selected.name, code: digits });
+      P.busy = false;
+      S.link = "connecting";
+      S.everConnected = false;
+      render();
+    } catch (e) {
+      P.busy = false; P.error = e.message; renderSetup();
+    }
+  };
+  go.addEventListener("click", submit);
+  code.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  card.replaceChildren(
+    (() => { const logo = icon("logo"); logo.setAttribute("class", "logo"); return logo; })(),
+    el("h1", {}, "Bulles sur votre PC"),
+    el("p", { style: "color:var(--muted);margin:0" }, "Envoyez et recevez vos SMS depuis Windows. Les messages passent par Bluetooth, chiffrés, sans Internet."),
+    S.detail ? el("p", { class: "error" }, S.detail) : null,
+    el("ol", { class: "steps" },
+      el("li", {}, "Sur le téléphone, ouvrez ", el("b", {}, "Bulles › Réglages › Bulles sur PC"), " et activez « Envoyer et recevoir depuis mon PC »."),
+      el("li", {}, "Associez le téléphone à ce PC dans les ",
+        el("button", { class: "link", onclick: () => call("openUrl", { url: "ms-settings:bluetooth" }) }, "réglages Bluetooth de Windows"),
+        " (s'il ne l'est pas déjà), puis ",
+        el("button", { class: "link", onclick: loadDevices }, "actualisez la liste"), "."),
+      el("li", {}, "Choisissez votre téléphone :", el("div", { class: "devices" }, devices)),
+      el("li", {}, "Sur le téléphone, touchez ", el("b", {}, "Associer un PC"), " et tapez ici le code affiché :",
+        el("div", { style: "display:flex;gap:8px;margin-top:8px" }, code, go)),
+    ),
+    el("div", { class: "error" }, P.error || ""),
+  );
+  if (P.selected && !P.busy) setTimeout(() => code.focus(), 0);
+}
+
+// ------------------------------------------------------------------ Raccourcis
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && (e.key === "n" || e.key === "N")) { e.preventDefault(); openConversation("new"); }
+  if (e.ctrlKey && (e.key === "f" || e.key === "F")) { e.preventDefault(); $("#search")?.focus(); }
+  if (e.key === "Escape") document.querySelector(".overlay")?.remove();
+});
+document.addEventListener("contextmenu", (e) => {
+  if (!e.target.closest("textarea, input, .thread")) e.preventDefault();
+});
+
+// ------------------------------------------------------------------ Démarrage
+render();
+call("ready").then((s) => { S.settings = s || {}; }).catch(() => {});
+</script>
+</body>
+</html>

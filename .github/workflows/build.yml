@@ -33,3 +33,25 @@ jobs:
           gh release create latest Bulles.apk --prerelease --target "$GITHUB_SHA" \
             --title "Bulles (dernière version)" \
             --notes "APK compilé automatiquement depuis le commit $GITHUB_SHA."
+
+  # Bulles pour Windows : un seul fichier .exe (aucune installation, .NET inclus).
+  # Après le job Android, qui recrée la release « latest ».
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Compiler Bulles pour Windows
+        run: dotnet publish windows/Bulles.Windows/Bulles.Windows.csproj -c Release -o out
+
+      - name: Publier l'exe
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item out/Bulles.exe Bulles-Windows.exe
+          gh release upload latest Bulles-Windows.exe --clobber
