@@ -26,6 +26,8 @@ import kotlin.concurrent.thread
  */
 class KeepAliveService : Service() {
 
+    private var prewarmed = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -44,7 +46,10 @@ class KeepAliveService : Service() {
             return START_NOT_STICKY
         }
         // Liste des conversations et noms des contacts prêts avant même d'ouvrir l'app.
-        thread(name = "bulles-prewarm") { runCatching { app.bulles.sms.ui.prewarmConversations(applicationContext) } }
+        if (!prewarmed) {
+            prewarmed = true
+            thread(name = "bulles-prewarm") { runCatching { app.bulles.sms.ui.prewarmConversations(applicationContext) } }
+        }
         return START_STICKY
     }
 
