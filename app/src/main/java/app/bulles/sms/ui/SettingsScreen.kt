@@ -95,6 +95,8 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit, o
 
         NotificationsSection()
 
+        FastOpenSection()
+
         Section("Sécurité") {
             SwitchRow("Verrouiller l'app (empreinte, visage ou code)", lock) { enabled ->
                 if (enabled && !AppLock.isAvailable(context)) {
@@ -516,6 +518,57 @@ private fun NotificationsSection() {
                 Text("Dernier événement", color = colors.secondaryText, fontSize = 13.sp)
                 Text(it, color = colors.text, fontSize = 14.sp)
             }
+        }
+    }
+}
+
+/** Bulles gardée en mémoire et exemptée des restrictions de batterie : ouverture instantanée. */
+@Composable
+private fun FastOpenSection() {
+    val context = LocalContext.current
+    val colors = Bulles.colors
+    val settings = remember { app.bulles.sms.data.Settings(context) }
+    var keepAlive by remember { mutableStateOf(settings.keepAlive) }
+    var tick by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        tick++
+        onPauseOrDispose { }
+    }
+    val unrestricted = remember(tick) { app.bulles.sms.sms.KeepAlive.ignoresBatteryOptimizations(context) }
+    Section("Ouverture rapide") {
+        SwitchRow("Garder Bulles prête en arrière-plan", keepAlive) {
+            settings.keepAlive = it
+            keepAlive = it
+            if (it) app.bulles.sms.sms.KeepAlive.start(context) else app.bulles.sms.sms.KeepAlive.stop(context)
+        }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+            Text(
+                "Une notification discrète « Bulles est prête » reste dans le volet. Vous pouvez la masquer en appuyant longuement dessus puis en désactivant le canal « Bulles en arrière-plan ».",
+                color = colors.secondaryText,
+                fontSize = 13.sp,
+            )
+        }
+        Divider()
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                if (unrestricted) "Batterie : aucune restriction" else "Batterie : Android peut fermer Bulles",
+                color = if (unrestricted) colors.success else colors.danger,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (!unrestricted) {
+            Divider()
+            LinkRow("Ne pas restreindre la batterie") { app.bulles.sms.sms.KeepAlive.requestBatteryExemption(context) }
+        }
+        Divider()
+        LinkRow("Utilisation de la batterie (OnePlus)") { app.bulles.sms.sms.KeepAlive.openAppDetails(context) }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+            Text(
+                "Sur OnePlus, ouvrez « Utilisation de la batterie » et activez « Autoriser l'activité en arrière-plan ». Vous pouvez aussi verrouiller Bulles dans les apps récentes (appui long sur sa carte, puis cadenas).",
+                color = colors.secondaryText,
+                fontSize = 13.sp,
+            )
         }
     }
 }

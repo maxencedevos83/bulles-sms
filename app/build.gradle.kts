@@ -83,6 +83,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-process:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Installe les profils de compilation fournis par Compose : démarrage plus rapide hors Play Store.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     // Base de données chiffrée (AES-256) — https://www.zetetic.net/sqlcipher/
     implementation("net.zetetic:sqlcipher-android:4.6.1@aar")

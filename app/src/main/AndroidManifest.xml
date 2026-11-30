@@ -18,6 +18,10 @@
     <!-- Envois programmés : alarme à l'heure choisie, reposée après un redémarrage. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Bulles reste prête en arrière-plan (option des réglages) pour s'ouvrir instantanément. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Messages vocaux (enregistrés seulement quand vous appuyez sur le micro). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
@@ -144,6 +148,15 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/mms_file_paths" />
         </provider>
+
+        <service
+            android:name=".sms.KeepAliveService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Application SMS par défaut gardée prête pour afficher les messages instantanément." />
+        </service>
 
         <!-- "Répondre par message" depuis l'écran d'appel entrant. -->
         <service

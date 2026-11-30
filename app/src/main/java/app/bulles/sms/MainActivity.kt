@@ -108,6 +108,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Démarré depuis l'app visible (toujours autorisé par Android), puis gardé en arrière-plan.
+        app.bulles.sms.sms.KeepAlive.start(this)
+    }
+
     override fun onResume() {
         super.onResume()
         resumeTick++
@@ -264,12 +270,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun pop() {
-        if (stack.size > 1) stack.removeAt(stack.lastIndex) else finish()
+        if (stack.size > 1) stack.removeAt(stack.lastIndex) else moveTaskToBack(true)
     }
 
     @Composable
     private fun Navigation() {
-        BackHandler(enabled = stack.size > 1) { pop() }
+        // Retour sur l'écran d'accueil : Bulles passe en arrière-plan au lieu de se fermer,
+        // elle se rouvre donc instantanément.
+        BackHandler { pop() }
         when (val screen = stack.last()) {
             Screen.Home -> ConversationListScreen(
                 onOpen = { push(Screen.Conversation(it)) },

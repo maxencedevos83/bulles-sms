@@ -70,6 +70,25 @@ import kotlinx.coroutines.withContext
 
 private data class ConversationRow(val conversation: Conversation, val name: String?, val group: Boolean)
 
+/** Dernière liste affichée, gardée en mémoire : la liste réapparaît instantanément à la réouverture. */
+@Volatile
+private var cachedRows: List<ConversationRow> = emptyList()
+
+private fun loadRows(context: android.content.Context, repo: app.bulles.sms.data.MessageRepository): List<ConversationRow> =
+    repo.conversations().map { c ->
+        val name = if (Phone.isGroup(c.address)) {
+            c.groupName ?: Phone.split(c.address).joinToString(", ") { Contacts.name(context, it) ?: it }
+        } else {
+            Contacts.name(context, c.address)
+        }
+        ConversationRow(c, name, Phone.isGroup(c.address))
+    }.also { cachedRows = it }
+
+/** Précharge la liste des conversations et les noms des contacts (appelé hors du fil principal). */
+fun prewarmConversations(context: android.content.Context) {
+    loadRows(context, BullesApp.repo(context))
+}
+
 @Composable
 fun ConversationListScreen(
     onOpen: (String) -> Unit,
@@ -81,17 +100,8 @@ fun ConversationListScreen(
     val colors = Bulles.colors
     val version by repo.changes.collectAsState()
     val importing by SystemImport.running.collectAsState()
-    val rows by produceState(initialValue = emptyList<ConversationRow>(), version) {
-        value = withContext(Dispatchers.IO) {
-            repo.conversations().map { c ->
-                val name = if (Phone.isGroup(c.address)) {
-                    c.groupName ?: Phone.split(c.address).joinToString(", ") { Contacts.name(context, it) ?: it }
-                } else {
-                    Contacts.name(context, c.address)
-                }
-                ConversationRow(c, name, Phone.isGroup(c.address))
-            }
-        }
+    val rows by produceState(initialValue = cachedRows, version) {
+        value = withContext(Dispatchers.IO) { loadRows(context, repo) }
     }
     var query by rememberSaveable { mutableStateOf("") }
     // 0 = boîte de réception, 1 = archivées, 2 = expéditeurs inconnus, 3 = masquées (après empreinte)

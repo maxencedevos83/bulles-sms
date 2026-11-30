@@ -19,11 +19,14 @@ class BullesApp : Application() {
         repository = MessageRepository(SecureDatabase.open(this))
         Notifications.createChannel(this)
         AppLock.init(this)
-        app.bulles.sms.sms.Sounds.preload(this)
-        app.bulles.sms.ui.MediaFiles.clear(this)
         app.bulles.sms.ui.Appearance.load(this)
-        // Corbeille de plus de 30 jours et codes de validation expirés.
-        Thread { runCatching { repository.housekeeping() } }.start()
+        // Hors du fil principal pour ne pas retarder l'affichage : sons, fichiers temporaires,
+        // corbeille de plus de 30 jours et codes de validation expirés.
+        Thread {
+            runCatching { app.bulles.sms.sms.Sounds.preload(this) }
+            runCatching { app.bulles.sms.ui.MediaFiles.clear(this) }
+            runCatching { repository.housekeeping() }
+        }.start()
     }
 
     companion object {
