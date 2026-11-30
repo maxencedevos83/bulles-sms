@@ -98,6 +98,7 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 Scheduler.restore(context)
                 Reminders.restore(context)
+                app.bulles.sms.pc.PcLinkService.start(context)
             } finally {
                 pending.finish()
             }

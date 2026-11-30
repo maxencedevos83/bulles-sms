@@ -185,6 +185,19 @@ class MessageRepository(private val db: SupportSQLiteDatabase) {
             }
         }
 
+    /** Derniers messages d'une conversation (pour Bulles sur PC). */
+    fun recentMessages(threadKey: String, limit: Int): List<Message> =
+        loadMessages(
+            "m.thread_key = ? AND m.id IN (SELECT r.id FROM messages r WHERE r.thread_key = ? ORDER BY r.date DESC, r.id DESC LIMIT $limit)",
+            arrayOf(threadKey, threadKey)
+        )
+
+    /** Messages reçus après [id] (pour prévenir le PC). */
+    fun incomingAfter(id: Long): List<Message> = loadMessages("m.id > ? AND m.outgoing = 0", arrayOf(id))
+
+    fun maxMessageId(): Long =
+        db.query("SELECT COALESCE(MAX(id), 0) FROM messages", emptyArray<Any?>()).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+
     /** Messages dont le texte contient [query] (sans tenir compte des majuscules). */
     fun search(query: String, limit: Int = 200): List<SearchHit> {
         val q = query.trim()

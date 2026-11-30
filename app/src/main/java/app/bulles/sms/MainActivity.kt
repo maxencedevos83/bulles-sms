@@ -113,6 +113,8 @@ class MainActivity : FragmentActivity() {
         resumeTick++
         requestPermissionsIfNeeded()
         importOnce()
+        // Bulles sur PC : relance la liaison si Android l'avait refusée en arrière-plan.
+        app.bulles.sms.pc.PcLinkService.start(this)
     }
 
     /** Au premier lancement (ou après la mise à jour MMS), on recopie tous les messages du téléphone. */

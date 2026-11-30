@@ -22,6 +22,8 @@ class BullesApp : Application() {
         app.bulles.sms.sms.Sounds.preload(this)
         app.bulles.sms.ui.MediaFiles.clear(this)
         app.bulles.sms.ui.Appearance.load(this)
+        // Bulles sur PC : reste joignable par le PC associé.
+        app.bulles.sms.pc.PcLinkService.start(this)
         // Corbeille de plus de 30 jours et codes de validation expirés.
         Thread { runCatching { repository.housekeeping() } }.start()
     }

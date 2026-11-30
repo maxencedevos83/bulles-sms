@@ -21,6 +21,13 @@
     <!-- Messages vocaux (enregistrés seulement quand vous appuyez sur le micro). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Bulles sur PC : liaison Bluetooth avec le PC associé (aucun accès Internet). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+
     <!-- Aucun accès réseau : même si une bibliothèque le demandait, il est retiré ici. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
@@ -144,6 +151,12 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/mms_file_paths" />
         </provider>
+
+        <!-- Bulles sur PC : reste joignable en Bluetooth par le PC associé. -->
+        <service
+            android:name=".pc.PcLinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- "Répondre par message" depuis l'écran d'appel entrant. -->
         <service

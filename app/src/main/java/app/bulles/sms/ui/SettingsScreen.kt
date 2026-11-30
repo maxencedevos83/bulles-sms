@@ -95,6 +95,8 @@ fun SettingsScreen(onBack: () -> Unit, onScreenshotSettingChanged: () -> Unit, o
 
         NotificationsSection()
 
+        PcLinkSection()
+
         Section("Sécurité") {
             SwitchRow("Verrouiller l'app (empreinte, visage ou code)", lock) { enabled ->
                 if (enabled && !AppLock.isAvailable(context)) {
@@ -517,6 +519,137 @@ private fun NotificationsSection() {
                 Text(it, color = colors.text, fontSize = 14.sp)
             }
         }
+    }
+}
+
+/** Bulles sur PC : liaison Bluetooth, association par code et liste des PC associés. */
+@Composable
+private fun PcLinkSection() {
+    val context = LocalContext.current
+    val colors = Bulles.colors
+    var enabled by remember { mutableStateOf(app.bulles.sms.pc.PcPairing.isEnabled(context)) }
+    val status by app.bulles.sms.pc.PcLinkService.status.collectAsState()
+    val connected by app.bulles.sms.pc.PcPairing.connected.collectAsState()
+    val code by app.bulles.sms.pc.PcPairing.code.collectAsState()
+    val justPaired by app.bulles.sms.pc.PcPairing.justPaired.collectAsState()
+    var showCode by remember { mutableStateOf(false) }
+    var pcs by remember { mutableStateOf<List<app.bulles.sms.pc.PcPairing.Pc>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+
+    fun reload() {
+        scope.launch { pcs = withContext(Dispatchers.IO) { app.bulles.sms.pc.PcPairing.all(context) } }
+    }
+    androidx.compose.runtime.LaunchedEffect(justPaired) {
+        reload()
+        if (justPaired != null) {
+            showCode = false
+            Toast.makeText(context, "PC associé : $justPaired", Toast.LENGTH_LONG).show()
+            app.bulles.sms.pc.PcPairing.justPaired.value = null
+        }
+    }
+
+    fun turnOn() {
+        app.bulles.sms.pc.PcPairing.setEnabled(context, true)
+        enabled = true
+        app.bulles.sms.pc.PcLinkService.start(context)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) turnOn() else Toast.makeText(context, "Bulles a besoin de l'autorisation « Appareils à proximité » pour le Bluetooth.", Toast.LENGTH_LONG).show()
+    }
+
+    Section("Bulles sur PC") {
+        SwitchRow("Envoyer et recevoir depuis mon PC (Bluetooth)", enabled) { on ->
+            if (on) {
+                if (android.os.Build.VERSION.SDK_INT >= 31 && !app.bulles.sms.pc.PcLinkService.hasPermission(context)) {
+                    permission.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    turnOn()
+                }
+            } else {
+                app.bulles.sms.pc.PcPairing.setEnabled(context, false)
+                enabled = false
+                app.bulles.sms.pc.PcLinkService.stop(context)
+            }
+        }
+        if (enabled) {
+            Divider()
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text(status, color = if (connected.isNotEmpty()) colors.success else colors.secondaryText, fontSize = 15.sp)
+            }
+            Divider()
+            LinkRow("Associer un PC") {
+                app.bulles.sms.pc.PcPairing.newCode()
+                showCode = true
+            }
+            pcs.forEach { pc ->
+                Divider()
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(pc.name, color = colors.text, fontSize = 17.sp)
+                        Text(
+                            if (pc.name in connected) "Connecté" else "Associé",
+                            color = if (pc.name in connected) colors.success else colors.secondaryText,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    androidx.compose.material3.TextButton(onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { app.bulles.sms.pc.PcPairing.remove(context, pc.id) }
+                            reload()
+                        }
+                    }) { Text("Retirer", color = colors.danger) }
+                }
+            }
+        }
+        Divider()
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text(
+                "Installez « Bulles pour Windows » (page de téléchargement de Bulles), puis appairez d'abord " +
+                    "le téléphone et le PC dans les réglages Bluetooth de Windows. Les messages passent " +
+                    "uniquement par Bluetooth, chiffrés, sans Internet. Les conversations masquées restent sur le téléphone.",
+                color = colors.secondaryText,
+                fontSize = 13.sp,
+            )
+        }
+    }
+
+    val current = code
+    if (showCode && current != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                showCode = false
+                app.bulles.sms.pc.PcPairing.cancelCode()
+            },
+            title = { Text("Associer un PC") },
+            text = {
+                Column {
+                    Text(
+                        current.value.chunked(3).joinToString(" "),
+                        fontSize = 40.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.text,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                    Text(
+                        "Sur le PC, ouvrez Bulles, choisissez ce téléphone puis tapez ce code. Il est valable 5 minutes.",
+                        color = colors.secondaryText,
+                        fontSize = 14.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showCode = false
+                    app.bulles.sms.pc.PcPairing.cancelCode()
+                }) { Text("Annuler") }
+            },
+        )
+    } else if (showCode && current == null) {
+        // Code expiré ou trop d'essais.
+        showCode = false
     }
 }
 
