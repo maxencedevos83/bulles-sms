@@ -56,18 +56,29 @@ public sealed class Framer
         if (length < 0 || length > MaxFrame) throw new IOException("Trame invalide");
         var data = new byte[length];
         await ReadExactly(data, token);
-        if (_aes != null)
-        {
-            if (data.Length < 28) throw new IOException("Trame trop courte");
-            var nonce = data.AsSpan(0, 12);
-            if (!CryptographicOperations.FixedTimeEquals(nonce, Nonce(ReceiveDir, _receiveCounter))) throw new IOException("Trame rejouée");
-            _receiveCounter++;
-            var cipherLength = data.Length - 12 - 16;
-            var plain = new byte[cipherLength];
-            _aes.Decrypt(nonce, data.AsSpan(12, cipherLength), data.AsSpan(12 + cipherLength, 16), plain);
-            data = plain;
-        }
+        if (_aes != null) data = Decrypt(data);
         return JsonNode.Parse(Encoding.UTF8.GetString(data)) as JsonObject ?? throw new IOException("JSON invalide");
+    }
+
+    private byte[] Decrypt(byte[] data)
+    {
+        if (data.Length < 28) throw new IOException("Trame trop courte");
+        var nonce = data.AsSpan(0, 12);
+        if (!CryptographicOperations.FixedTimeEquals(nonce, Nonce(ReceiveDir, _receiveCounter))) throw new IOException("Trame rejouée");
+        _receiveCounter++;
+        var cipherLength = data.Length - 12 - 16;
+        var plain = new byte[cipherLength];
+        _aes!.Decrypt(nonce, data.AsSpan(12, cipherLength), data.AsSpan(12 + cipherLength, 16), plain);
+        return plain;
+    }
+
+    private byte[] Encrypt(byte[] data)
+    {
+        var nonce = Nonce(SendDir, _sendCounter++);
+        var frame = new byte[12 + data.Length + 16];
+        nonce.CopyTo(frame, 0);
+        _aes!.Encrypt(nonce, data, frame.AsSpan(12, data.Length), frame.AsSpan(12 + data.Length, 16));
+        return frame;
     }
 
     public async Task WriteAsync(JsonObject json, CancellationToken token)
@@ -76,14 +87,7 @@ public sealed class Framer
         try
         {
             var data = Encoding.UTF8.GetBytes(json.ToJsonString());
-            if (_aes != null)
-            {
-                var nonce = Nonce(SendDir, _sendCounter++);
-                var frame = new byte[12 + data.Length + 16];
-                nonce.CopyTo(frame, 0);
-                _aes.Encrypt(nonce, data, frame.AsSpan(12, data.Length), frame.AsSpan(12 + data.Length, 16));
-                data = frame;
-            }
+            if (_aes != null) data = Encrypt(data);
             var header = new byte[4];
             BinaryPrimitives.WriteInt32BigEndian(header, data.Length);
             await _stream.WriteAsync(header, token);
