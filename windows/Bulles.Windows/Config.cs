@@ -12,7 +12,10 @@ namespace Bulles.Windows;
 public sealed class Config
 {
     public string PcId { get; set; } = Guid.NewGuid().ToString("N");
-    public ulong PhoneAddress { get; set; }
+    /** Téléphone associé : identifiant fixe et dernière adresse IP connue sur le Wi-Fi. */
+    public string? PhoneId { get; set; }
+    public string? PhoneHost { get; set; }
+    public int PhonePort { get; set; } = 48650;
     public string? PhoneName { get; set; }
     public string? ProtectedSecret { get; set; }
     public bool Notifications { get; set; } = true;
@@ -21,7 +24,7 @@ public sealed class Config
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Bulles");
     private static string FilePath => Path.Combine(Folder, "config.json");
 
-    public bool IsPaired => PhoneAddress != 0 && ProtectedSecret != null;
+    public bool IsPaired => PhoneHost != null && ProtectedSecret != null;
 
     public byte[]? Secret
     {

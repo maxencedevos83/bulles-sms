@@ -287,6 +287,9 @@ host.addEventListener("message", (e) => {
     onState(m);
   } else if (m.type === "event") {
     onPhoneEvent(m.event);
+  } else if (m.type === "pairCode") {
+    S.pairing.code = m.code;
+    renderSetup();
   } else if (m.type === "open") {
     openConversation(m.key);
   }
@@ -306,7 +309,7 @@ const S = {
   pending: [],            // photos à envoyer {mime, data, url}
   simChoice: new Map(),   // clé → subId choisi
   settings: {},
-  pairing: { devices: null, selected: null, busy: false, error: "" },
+  pairing: { devices: null, selected: null, busy: false, error: "", code: null, manual: "" },
 };
 
 // ------------------------------------------------------------------ Outils
@@ -529,7 +532,6 @@ function renderBanner() {
   const map = {
     connecting: [S.everConnected ? "Reconnexion au téléphone…" : "Connexion au téléphone…", true],
     offline: ["Téléphone non relié. " + (S.detail || ""), false],
-    nobluetooth: [S.detail || "Bluetooth indisponible sur ce PC.", false],
   };
   const v = map[S.link];
   b.className = "banner" + (v ? "" : " ok");
@@ -887,7 +889,7 @@ function composerView() {
   return root;
 }
 
-/** Réduit la photo (1600 px max, JPEG) avant de l'envoyer au téléphone par Bluetooth. */
+/** Réduit la photo (1600 px max, JPEG) avant de l'envoyer au téléphone. */
 function shrinkImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -940,11 +942,11 @@ async function openSettings() {
   } }, "Dissocier ce téléphone");
   o.append(el("div", { class: "dialog" },
     el("h2", {}, "Réglages"),
-    el("p", {}, (S.phoneName ? S.phoneName + " · " : "") + (linked ? "relié par Bluetooth" : "non relié pour l'instant")),
+    el("p", {}, (S.phoneName ? S.phoneName + " · " : "") + (linked ? "relié par le Wi-Fi" : "non relié pour l'instant")),
     switchRow("Lancer Bulles à l'ouverture de Windows", "autostart"),
     switchRow("Notifications des nouveaux messages", "notifications"),
     switchRow("Afficher le contenu dans les notifications", "preview"),
-    el("p", { style: "font-size:12px" }, "Les messages restent sur le téléphone : ce PC les affiche par une liaison Bluetooth chiffrée, sans Internet. Fermer la fenêtre garde Bulles ouvert près de l'horloge pour recevoir les messages."),
+    el("p", { style: "font-size:12px" }, "Les messages restent sur le téléphone : ce PC les affiche par une liaison chiffrée sur votre Wi-Fi, sans passer par Internet. Fermer la fenêtre garde Bulles ouvert près de l'horloge pour recevoir les messages."),
     el("div", { class: "actions", style: "justify-content:space-between" }, forget,
       el("button", { class: "btn", onclick: () => o.remove() }, "OK")),
   ));
@@ -961,8 +963,9 @@ function setupView() {
 
 async function loadDevices() {
   S.pairing.devices = null;
+  S.pairing.error = "";
   renderSetup();
-  try { S.pairing.devices = await call("devices"); } catch (e) { S.pairing.devices = []; S.pairing.error = "Bluetooth indisponible : " + e.message; }
+  try { S.pairing.devices = await call("devices"); } catch (e) { S.pairing.devices = []; S.pairing.error = e.message; }
   if (S.pairing.devices.length === 1) S.pairing.selected = S.pairing.devices[0];
   renderSetup();
 }
@@ -971,51 +974,56 @@ function renderSetup() {
   const card = $("#setup-card");
   if (!card) return;
   const P = S.pairing;
-  const codeValue = $("#code")?.value || "";
+  const logo = icon("logo"); logo.setAttribute("class", "logo");
+  const intro = [
+    logo,
+    el("h1", {}, "Bulles sur votre PC"),
+    el("p", { style: "color:var(--muted);margin:0" }, "Envoyez et recevez vos SMS depuis Windows. Les messages passent par votre Wi-Fi, chiffrés, sans Internet."),
+  ];
+  if (P.busy) {
+    card.replaceChildren(...intro,
+      P.code
+        ? el("div", { style: "text-align:center;margin:22px 0 6px" },
+            el("div", { style: "color:var(--muted)" }, "Code de vérification"),
+            el("div", { style: "font-size:44px;font-weight:700;letter-spacing:6px;margin:6px 0" }, P.code.slice(0, 3) + " " + P.code.slice(3)),
+            el("p", {}, "Vérifiez que le téléphone affiche le même code, puis touchez « Associer » sur le téléphone."))
+        : el("p", { style: "margin-top:20px" }, el("span", { class: "spinner" }), " Connexion au téléphone…"),
+    );
+    return;
+  }
   const devices = P.devices == null
-    ? el("div", { class: "device" }, el("span", { class: "spinner" }), "Recherche des appareils Bluetooth associés…")
+    ? el("div", { class: "device" }, el("span", { class: "spinner" }), "Recherche du téléphone sur le Wi-Fi…")
     : P.devices.length
-      ? P.devices.map((d) => el("div", { class: "device" + (P.selected && P.selected.address === d.address ? " on" : ""), onclick: () => { P.selected = d; renderSetup(); } },
-          el("span", { style: "flex:1" }, d.name || "Appareil sans nom"), P.selected && P.selected.address === d.address ? "✓" : ""))
-      : el("div", { class: "device" }, "Aucun appareil Bluetooth associé à ce PC.");
-  const code = el("input", { id: "code", class: "code-input", inputmode: "numeric", maxlength: 7, placeholder: "000000", autocomplete: "off" });
-  code.value = codeValue;
-  const go = el("button", { class: "btn", disabled: P.busy || !P.selected }, P.busy ? "Association…" : "Associer");
-  const submit = async () => {
-    const digits = code.value.replace(/\D/g, "");
-    if (!P.selected) { P.error = "Choisissez d'abord votre téléphone."; renderSetup(); return; }
-    if (digits.length !== 6) { P.error = "Tapez les 6 chiffres affichés sur le téléphone."; renderSetup(); return; }
-    P.busy = true; P.error = ""; renderSetup();
+      ? P.devices.map((d) => el("div", { class: "device" + (P.selected && P.selected.id === d.id ? " on" : ""), onclick: () => { P.selected = d; P.manual = ""; renderSetup(); } },
+          el("span", { style: "flex:1" }, d.name, " ", el("small", {}, d.host)), P.selected && P.selected.id === d.id ? "✓" : ""))
+      : el("div", { class: "device" }, "Aucun téléphone trouvé. Vérifiez l'étape 1 et que le PC est sur le même Wi-Fi.");
+  const manual = el("input", { class: "code-input", style: "font-size:15px;letter-spacing:0;text-align:left;padding:8px 10px", placeholder: "ou tapez l'adresse affichée sur le téléphone (ex. 192.168.1.20)", value: P.manual });
+  manual.addEventListener("input", () => { P.manual = manual.value; if (manual.value.trim()) { P.selected = null; card.querySelectorAll(".device.on").forEach((d) => d.classList.remove("on")); } go.disabled = !(P.selected || P.manual.trim()); });
+  const go = el("button", { class: "btn", disabled: !(P.selected || P.manual.trim()) }, "Associer");
+  go.addEventListener("click", async () => {
+    const host = P.manual.trim() || (P.selected && P.selected.host);
+    if (!host) return;
+    P.busy = true; P.code = null; P.error = ""; renderSetup();
     try {
-      await call("pair", { address: P.selected.address, name: P.selected.name, code: digits });
-      P.busy = false;
-      S.link = "connecting";
-      S.everConnected = false;
+      await call("pair", { host, port: (P.selected && !P.manual.trim()) ? P.selected.port : 48650 });
+      P.busy = false; P.code = null;
+      S.link = "connecting"; S.everConnected = false;
       render();
     } catch (e) {
-      P.busy = false; P.error = e.message; renderSetup();
+      P.busy = false; P.code = null; P.error = e.message; renderSetup();
     }
-  };
-  go.addEventListener("click", submit);
-  code.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
-  card.replaceChildren(
-    (() => { const logo = icon("logo"); logo.setAttribute("class", "logo"); return logo; })(),
-    el("h1", {}, "Bulles sur votre PC"),
-    el("p", { style: "color:var(--muted);margin:0" }, "Envoyez et recevez vos SMS depuis Windows. Les messages passent par Bluetooth, chiffrés, sans Internet."),
+  });
+  card.replaceChildren(...intro,
     S.detail ? el("p", { class: "error" }, S.detail) : null,
     el("ol", { class: "steps" },
-      el("li", {}, "Sur le téléphone, ouvrez ", el("b", {}, "Bulles › Réglages › Bulles sur PC"), " et activez « Envoyer et recevoir depuis mon PC »."),
-      el("li", {}, "Associez le téléphone à ce PC dans les ",
-        el("button", { class: "link", onclick: () => call("openUrl", { url: "ms-settings:bluetooth" }) }, "réglages Bluetooth de Windows"),
-        " (s'il ne l'est pas déjà), puis ",
-        el("button", { class: "link", onclick: loadDevices }, "actualisez la liste"), "."),
-      el("li", {}, "Choisissez votre téléphone :", el("div", { class: "devices" }, devices)),
-      el("li", {}, "Sur le téléphone, touchez ", el("b", {}, "Associer un PC"), " et tapez ici le code affiché :",
-        el("div", { style: "display:flex;gap:8px;margin-top:8px" }, code, go)),
+      el("li", {}, "Sur le téléphone, ouvrez ", el("b", {}, "Bulles › Réglages › Bulles sur PC"), ", activez « Envoyer et recevoir depuis mon PC », puis touchez ", el("b", {}, "Associer un PC"), "."),
+      el("li", {}, "Choisissez votre téléphone (", el("button", { class: "link", onclick: loadDevices }, "chercher à nouveau"), ") :",
+        el("div", { class: "devices" }, devices), manual),
+      el("li", {}, "Cliquez sur ", el("b", {}, "Associer"), ", puis vérifiez que le même code s'affiche sur les deux écrans.",
+        el("div", { style: "margin-top:8px" }, go)),
     ),
     el("div", { class: "error" }, P.error || ""),
   );
-  if (P.selected && !P.busy) setTimeout(() => code.focus(), 0);
 }
 
 // ------------------------------------------------------------------ Raccourcis

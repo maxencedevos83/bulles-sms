@@ -7,7 +7,7 @@ using Microsoft.Web.WebView2.WinForms;
 namespace Bulles.Windows;
 
 /// <summary>
-/// Fenêtre principale : l'interface (HTML) est affichée par WebView2, la liaison Bluetooth
+/// Fenêtre principale : l'interface (HTML) est affichée par WebView2, la liaison Wi-Fi
 /// et les notifications sont gérées ici. Fermer la fenêtre la range dans la zone de notification.
 /// </summary>
 public sealed class MainForm : Form
@@ -134,7 +134,7 @@ public sealed class MainForm : Form
 
     private static void OpenExternal(string url)
     {
-        if (!url.StartsWith("http://") && !url.StartsWith("https://") && url != "ms-settings:bluetooth") return;
+        if (!url.StartsWith("http://") && !url.StartsWith("https://") && url != "ms-settings:network") return;
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
@@ -203,13 +203,15 @@ public sealed class MainForm : Form
                     Reply(id, ok, data, (string?)answer["error"]);
                     break;
                 case "devices":
-                    var devices = await Task.Run(PhoneLink.PairedDevices);
+                    var phones = await PhoneLink.DiscoverAsync(TimeSpan.FromSeconds(2.5));
                     var list = new JsonArray();
-                    foreach (var (name, address) in devices) list.Add(new JsonObject { ["name"] = name, ["address"] = address.ToString() });
+                    foreach (var p in phones) list.Add(new JsonObject { ["name"] = p.Name, ["host"] = p.Host, ["port"] = p.Port, ["id"] = p.Id });
                     Reply(id, true, list);
                     break;
                 case "pair":
-                    var error = await _link.PairAsync(ulong.Parse((string)msg["address"]!), (string?)msg["name"] ?? "Téléphone", (string)msg["code"]!);
+                    var host = ((string?)msg["host"] ?? "").Trim();
+                    var port = (int?)msg["port"] ?? 48650;
+                    var error = await _link.PairAsync(host, port, code => OnUi(() => Post(new JsonObject { ["type"] = "pairCode", ["code"] = code })));
                     Reply(id, error == null, null, error);
                     break;
                 case "forget":

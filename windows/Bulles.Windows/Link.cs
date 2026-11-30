@@ -1,11 +1,11 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using InTheHand.Net;
-using InTheHand.Net.Sockets;
 
 namespace Bulles.Windows;
 
@@ -113,21 +113,25 @@ public static class Crypto
     public static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
 }
 
-/// <summary>Liaison Bluetooth avec le téléphone : reconnexion automatique, requêtes et événements.</summary>
+/// <summary>Téléphone trouvé sur le Wi-Fi.</summary>
+public sealed record FoundPhone(string Id, string Name, string Host, int Port);
+
+/// <summary>Liaison Wi-Fi locale avec le téléphone : découverte, reconnexion automatique, requêtes et événements.</summary>
 public sealed class PhoneLink
 {
-    public static readonly Guid ServiceUuid = new("6b1e5a3c-2f4d-4b8e-9c71-b0b1e5000001");
-    private const int Version = 1;
+    public const int DiscoveryPort = 48651;
+    private const string DiscoveryRequest = "BULLES_DISCOVER_1";
+    private const int Version = 2;
 
     private readonly Config _config;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _pending = new();
     private long _nextId;
     private Framer? _framer;
-    private BluetoothClient? _client;
+    private TcpClient? _client;
     private CancellationTokenSource? _loop;
     private readonly SemaphoreSlim _wake = new(0);
 
-    /// <summary>état : "unpaired", "connecting", "connected", "offline", "nobluetooth".</summary>
+    /// <summary>état : "unpaired", "connecting", "connected", "offline".</summary>
     public event Action<string, string?>? StateChanged;
     public event Action<JsonObject>? EventReceived;
 
@@ -143,13 +147,53 @@ public sealed class PhoneLink
         StateChanged?.Invoke(state, detail);
     }
 
-    public static List<(string Name, ulong Address)> PairedDevices()
+    /// <summary>Cherche les téléphones Bulles sur le réseau local (diffusion UDP).</summary>
+    public static async Task<List<FoundPhone>> DiscoverAsync(TimeSpan duration)
     {
-        using var client = new BluetoothClient();
-        return client.PairedDevices
-            .Select(d => (d.DeviceName, d.DeviceAddress.ToUInt64()))
-            .OrderBy(d => d.DeviceName, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
+        var found = new Dictionary<string, FoundPhone>();
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0)) { EnableBroadcast = true };
+        var request = Encoding.UTF8.GetBytes(DiscoveryRequest);
+        var targets = new HashSet<IPAddress> { IPAddress.Broadcast };
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            foreach (var u in nic.GetIPProperties().UnicastAddresses)
+            {
+                if (u.Address.AddressFamily != AddressFamily.InterNetwork || u.IPv4Mask == null) continue;
+                var ip = u.Address.GetAddressBytes();
+                var mask = u.IPv4Mask.GetAddressBytes();
+                var broadcast = new byte[4];
+                for (var i = 0; i < 4; i++) broadcast[i] = (byte)(ip[i] | ~mask[i]);
+                targets.Add(new IPAddress(broadcast));
+            }
+        }
+        var end = DateTime.UtcNow + duration;
+        var nextSend = DateTime.MinValue;
+        while (DateTime.UtcNow < end)
+        {
+            if (DateTime.UtcNow >= nextSend)
+            {
+                foreach (var t in targets)
+                {
+                    try { await udp.SendAsync(request, request.Length, new IPEndPoint(t, DiscoveryPort)); } catch { }
+                }
+                nextSend = DateTime.UtcNow.AddMilliseconds(700);
+            }
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+            try
+            {
+                var result = await udp.ReceiveAsync(cts.Token);
+                if (JsonNode.Parse(Encoding.UTF8.GetString(result.Buffer)) is JsonObject o && o["id"] != null)
+                {
+                    var id = (string)o["id"]!;
+                    found[id] = new FoundPhone(id, (string?)o["name"] ?? "Téléphone", result.RemoteEndPoint.Address.ToString(), (int?)o["port"] ?? 48650);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (SocketException) { }
+            catch (System.Text.Json.JsonException) { }
+        }
+        return found.Values.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
     public void Start()
@@ -178,15 +222,21 @@ public sealed class PhoneLink
         _pending.Clear();
     }
 
-    private static async Task<(BluetoothClient, Framer)> ConnectAsync(ulong address, CancellationToken token)
+    private static async Task<(TcpClient, Framer)> ConnectAsync(string host, int port, CancellationToken token)
     {
-        var client = new BluetoothClient();
+        var client = new TcpClient { NoDelay = true };
         try
         {
-            var connect = Task.Run(() => client.Connect(new BluetoothAddress(address), ServiceUuid), token);
-            var finished = await Task.WhenAny(connect, Task.Delay(TimeSpan.FromSeconds(20), token));
-            if (finished != connect) throw new IOException("Le téléphone ne répond pas");
-            await connect;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            try
+            {
+                await client.ConnectAsync(host, port, timeout.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                throw new IOException("Le téléphone ne répond pas");
+            }
             return (client, new Framer(client.GetStream()));
         }
         catch
@@ -210,7 +260,22 @@ public sealed class PhoneLink
             try
             {
                 SetState("connecting");
-                var (client, framer) = await ConnectAsync(_config.PhoneAddress, token);
+                TcpClient client;
+                Framer framer;
+                try
+                {
+                    (client, framer) = await ConnectAsync(_config.PhoneHost!, _config.PhonePort, token);
+                }
+                catch (Exception) when (!token.IsCancellationRequested && _config.PhoneId != null)
+                {
+                    // L'adresse IP du téléphone a peut-être changé : on le cherche sur le Wi-Fi.
+                    var phone = (await DiscoverAsync(TimeSpan.FromSeconds(2))).FirstOrDefault(p => p.Id == _config.PhoneId)
+                        ?? throw new IOException("Téléphone introuvable sur le Wi-Fi.");
+                    _config.PhoneHost = phone.Host;
+                    _config.PhonePort = phone.Port;
+                    _config.Save();
+                    (client, framer) = await ConnectAsync(phone.Host, phone.Port, token);
+                }
                 _client = client;
                 await AuthenticateAsync(framer, token);
                 _framer = framer;
@@ -232,17 +297,9 @@ public sealed class PhoneLink
                 SetState("unpaired", "Le téléphone ne reconnaît plus ce PC. Associez-le à nouveau.");
                 continue;
             }
-            catch (PlatformNotSupportedException)
-            {
-                SetState("nobluetooth", "Ce PC n'a pas de Bluetooth, ou il est désactivé.");
-            }
-            catch (Exception e) when (e is SocketException || e is IOException || e is InvalidOperationException || e is CryptographicException)
-            {
-                SetState("offline", Friendly(e));
-            }
             catch (Exception e)
             {
-                SetState("offline", e.Message);
+                SetState("offline", Friendly(e));
             }
             Disconnect();
             await WaitAsync(TimeSpan.FromSeconds(delay), token);
@@ -252,10 +309,8 @@ public sealed class PhoneLink
 
     private static string Friendly(Exception e) => e switch
     {
-        SocketException s when s.SocketErrorCode == SocketError.TimedOut || s.SocketErrorCode == SocketError.HostDown =>
-            "Téléphone hors de portée ou Bluetooth éteint.",
-        SocketException =>
-            "Impossible de joindre le téléphone. Vérifiez que « Bulles sur PC » est activé dans les réglages de Bulles.",
+        SocketException => "Impossible de joindre le téléphone. Vérifiez qu'il est sur le même Wi-Fi et que « Bulles sur PC » est activé.",
+        IOException io => io.Message.Contains("Téléphone") || io.Message.Contains("téléphone") ? io.Message : "Liaison coupée.",
         _ => e.Message,
     };
 
@@ -268,6 +323,9 @@ public sealed class PhoneLink
 
     private async Task AuthenticateAsync(Framer framer, CancellationToken token)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        token = timeout.Token;
         var secret = _config.Secret ?? throw new UnpairedException();
         var nonceC = RandomNumberGenerator.GetBytes(16);
         await framer.WriteAsync(new JsonObject { ["op"] = "hello", ["v"] = Version, ["pc"] = _config.PcId, ["nonce"] = Convert.ToBase64String(nonceC) }, token);
@@ -345,36 +403,58 @@ public sealed class PhoneLink
         }
     }
 
-    /// <summary>Association avec le code à 6 chiffres affiché sur le téléphone.</summary>
-    public async Task<string?> PairAsync(ulong address, string deviceName, string code)
+    /// <summary>
+    /// Association : échange de clés ECDH, puis le même code à 6 chiffres s'affiche sur le PC
+    /// ([onCode]) et sur le téléphone, où vous l'acceptez. Renvoie null si c'est réussi, sinon l'erreur.
+    /// </summary>
+    public async Task<string?> PairAsync(string host, int port, Action<string> onCode)
     {
         Stop();
         try
         {
-            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-            var (client, framer) = await ConnectAsync(address, cts.Token);
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(150));
+            var (client, framer) = await ConnectAsync(host, port, cts.Token);
             using (client)
             {
+                using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+                var pcPublic = ecdh.ExportSubjectPublicKeyInfo();
                 await framer.WriteAsync(new JsonObject
                 {
                     ["op"] = "pair",
                     ["v"] = Version,
                     ["pc"] = _config.PcId,
                     ["name"] = Environment.MachineName,
-                    ["code"] = code.Replace(" ", ""),
+                    ["key"] = Convert.ToBase64String(pcPublic),
                 }, cts.Token);
+                var first = await framer.ReadAsync(cts.Token);
+                if (first["ok"]?.GetValue<bool>() != true) return (string?)first["error"] ?? "Association refusée";
+                var phonePublic = Convert.FromBase64String((string)first["key"]!);
+                using var other = ECDiffieHellman.Create();
+                other.ImportSubjectPublicKeyInfo(phonePublic, out _);
+                var shared = ecdh.DeriveKeyFromHash(other.PublicKey, HashAlgorithmName.SHA256);
+                var secret = Crypto.Hmac(shared, Crypto.Utf8("bulles-secret"), pcPublic, phonePublic);
+                var sas = Crypto.Hmac(shared, Crypto.Utf8("bulles-code"), pcPublic, phonePublic);
+                var number = ((uint)sas[0] << 24 | (uint)sas[1] << 16 | (uint)sas[2] << 8 | sas[3]) % 1_000_000;
+                onCode(number.ToString("D6"));
+
                 var answer = await framer.ReadAsync(cts.Token);
                 if (answer["ok"]?.GetValue<bool>() != true) return (string?)answer["error"] ?? "Association refusée";
-                _config.PhoneAddress = address;
-                _config.PhoneName = (string?)answer["phone"] ?? deviceName;
-                _config.Secret = Convert.FromBase64String((string)answer["secret"]!);
+                _config.PhoneHost = host;
+                _config.PhonePort = port;
+                _config.PhoneId = (string?)first["id"];
+                _config.PhoneName = (string?)first["phone"] ?? "Téléphone";
+                _config.Secret = secret;
                 _config.Save();
             }
             return null;
         }
+        catch (OperationCanceledException)
+        {
+            return "Temps écoulé : acceptez l'association sur le téléphone dans les 2 minutes.";
+        }
         catch (SocketException)
         {
-            return "Impossible de joindre ce téléphone. Activez « Bulles sur PC » dans les réglages de Bulles sur le téléphone.";
+            return "Impossible de joindre le téléphone. Il doit être sur le même Wi-Fi, avec « Bulles sur PC » activé.";
         }
         catch (Exception e)
         {
@@ -389,7 +469,8 @@ public sealed class PhoneLink
     public void Forget()
     {
         Stop();
-        _config.PhoneAddress = 0;
+        _config.PhoneHost = null;
+        _config.PhoneId = null;
         _config.PhoneName = null;
         _config.Secret = null;
         _config.Save();
