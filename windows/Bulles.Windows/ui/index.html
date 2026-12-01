@@ -410,6 +410,8 @@ async function loadAll() {
   try {
     const info = await phone("info");
     S.phoneName = info.phone;
+    S.phoneOutdated = !(info.api >= 3);
+    renderBanner();
     S.sims = info.sims || [];
   } catch (e) { /* réessayé au prochain changement */ }
   await loadConversations();
@@ -464,6 +466,14 @@ function attachmentUrl(a, onReady) {
   if (S.attachments.has(a.id)) return S.attachments.get(a.id);
   S.attachments.set(a.id, null);
   phone("attachment", { attachmentId: a.id }).then((r) => {
+    // Un téléphone pas à jour renverrait une autre photo : on refuse plutôt que de l'afficher.
+    if (!r || r.attachmentId !== a.id) {
+      S.attachments.set(a.id, "outdated");
+      S.phoneOutdated = true;
+      renderBanner();
+      onReady();
+      return;
+    }
     S.attachments.set(a.id, "data:" + a.mime + ";base64," + r.data);
     onReady();
   }).catch(() => S.attachments.delete(a.id));
@@ -535,13 +545,14 @@ function renderBanner() {
     connecting: [S.everConnected ? "Reconnexion au téléphone…" : "Connexion au téléphone…", true],
     offline: ["Téléphone non relié. " + (S.detail || ""), false],
   };
-  const v = map[S.link];
+  let v = map[S.link];
+  if (!v && S.phoneOutdated) v = ["Bulles n'est pas à jour sur le téléphone : installez le dernier Bulles.apk pour voir les bonnes photos.", false, true];
   b.className = "banner" + (v ? "" : " ok");
   if (!v) return;
   b.replaceChildren(
     v[1] ? el("span", { class: "spinner" }) : null,
     el("span", { style: "flex:1" }, v[0]),
-    v[1] ? null : el("button", { onclick: () => { call("retry"); S.link = "connecting"; renderBanner(); } }, "Réessayer"),
+    v[1] || v[2] ? null : el("button", { onclick: () => { call("retry"); S.link = "connecting"; renderBanner(); } }, "Réessayer"),
   );
 }
 
@@ -738,6 +749,7 @@ function attachmentView(m, a, rerender) {
   if (a.mime.startsWith("image/") || a.mime.startsWith("video/") || a.mime.startsWith("audio/")) {
     const url = attachmentUrl(a, rerender);
     if (!url) return el("div", { class: "ph" }, el("span", { class: "spinner" }));
+    if (url === "outdated") return el("div", { class: "ph" }, "Mettez à jour Bulles sur le téléphone");
     if (a.mime.startsWith("image/")) return el("img", { src: url, alt: "Photo", onclick: () => viewImage(url), onload: keepBottom });
     if (a.mime.startsWith("video/")) return el("video", { src: url, controls: true });
     return el("audio", { src: url, controls: true });
@@ -945,6 +957,7 @@ async function openSettings() {
   o.append(el("div", { class: "dialog" },
     el("h2", {}, "Réglages"),
     el("p", {}, (S.phoneName ? S.phoneName + " · " : "") + (linked ? "relié par le Wi-Fi" : "non relié pour l'instant")),
+    S.settings.version ? el("p", { style: "font-size:12px" }, "Bulles pour Windows " + S.settings.version) : null,
     switchRow("Lancer Bulles à l'ouverture de Windows", "autostart"),
     switchRow("Notifications des nouveaux messages", "notifications"),
     switchRow("Afficher le contenu dans les notifications", "preview"),

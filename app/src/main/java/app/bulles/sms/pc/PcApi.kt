@@ -23,6 +23,9 @@ import org.json.JSONObject
 object PcApi {
     private const val MESSAGES_LIMIT = 300
 
+    /** Version des requêtes : 3 = photos vérifiées par leur identifiant (attachmentId). */
+    const val API = 3
+
     fun handle(context: Context, op: String, req: JSONObject): Any? {
         val repo = BullesApp.repo(context)
         return when (op) {
@@ -41,8 +44,10 @@ object PcApi {
                 // Les anciennes versions de Bulles pour Windows n'envoient pas attachmentId : on ne leur
                 // renvoie rien plutôt qu'une mauvaise photo.
                 if (!req.has("attachmentId")) throw IllegalArgumentException("Mettez à jour Bulles pour Windows")
-                val data = repo.attachmentData(req.getLong("attachmentId")) ?: throw IllegalArgumentException("Pièce jointe introuvable")
-                JSONObject().put("data", Base64.encodeToString(data, Base64.NO_WRAP))
+                val attachmentId = req.getLong("attachmentId")
+                val data = repo.attachmentData(attachmentId) ?: throw IllegalArgumentException("Pièce jointe introuvable")
+                // Le PC vérifie que la réponse correspond bien à la photo demandée.
+                JSONObject().put("data", Base64.encodeToString(data, Base64.NO_WRAP)).put("attachmentId", attachmentId)
             }
             "photo" -> {
                 val photo = Contacts.photo(context, req.getString("address"))
@@ -80,7 +85,7 @@ object PcApi {
                     .put("tab", settings.tabName(i))
             )
         }
-        return JSONObject().put("phone", name).put("sims", sims).put("version", PcProtocol.VERSION)
+        return JSONObject().put("phone", name).put("sims", sims).put("version", PcProtocol.VERSION).put("api", API)
     }
 
     fun displayName(context: Context, address: String, groupName: String?): String =

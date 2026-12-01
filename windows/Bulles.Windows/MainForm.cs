@@ -169,6 +169,7 @@ public sealed class MainForm : Form
         ["preview"] = _config.NotificationPreview,
         ["phone"] = _config.PhoneName,
         ["pc"] = Environment.MachineName,
+        ["version"] = Application.ProductVersion.Split('+')[0],
     };
 
     private void Reply(JsonNode? id, bool ok, JsonNode? data = null, string? error = null) => Post(new JsonObject
