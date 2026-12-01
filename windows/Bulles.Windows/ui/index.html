@@ -463,7 +463,7 @@ function photoFor(address) {
 function attachmentUrl(a, onReady) {
   if (S.attachments.has(a.id)) return S.attachments.get(a.id);
   S.attachments.set(a.id, null);
-  phone("attachment", { id: a.id }).then((r) => {
+  phone("attachment", { attachmentId: a.id }).then((r) => {
     S.attachments.set(a.id, "data:" + a.mime + ";base64," + r.data);
     onReady();
   }).catch(() => S.attachments.delete(a.id));
@@ -478,6 +478,8 @@ function onState(m) {
   if (m.phone) S.phoneName = m.phone;
   if (m.state === "connected") {
     S.everConnected = true;
+    // Nouvelle connexion : on repart d'un cache de photos vide.
+    if (was !== "connected") { S.attachments.clear(); S.photos.clear(); }
     if (was !== "connected") loadAll();
   }
   render();
