@@ -251,7 +251,7 @@ public sealed class MainForm : Form
         }
         catch (Exception e)
         {
-            Reply(id, false, null, e is IOException or TimeoutException ? "Téléphone non relié" : e.Message);
+            Reply(id, false, null, e is TimeoutException ? "le téléphone ne répond pas" : e is IOException ? "téléphone non relié" : e.Message);
         }
     }
 

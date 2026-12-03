@@ -474,9 +474,14 @@ function attachmentUrl(a, onReady) {
       onReady();
       return;
     }
+    if (!r.data) throw new Error("photo vide");
     S.attachments.set(a.id, "data:" + a.mime + ";base64," + r.data);
     onReady();
-  }).catch(() => S.attachments.delete(a.id));
+  }).catch((e) => {
+    // On affiche la raison (au lieu d'un cercle qui tourne sans fin) et on propose de réessayer.
+    S.attachments.set(a.id, { error: (e && e.message) || "erreur inconnue" });
+    onReady();
+  });
   return null;
 }
 
@@ -489,7 +494,7 @@ function onState(m) {
   if (m.state === "connected") {
     S.everConnected = true;
     // Nouvelle connexion : on repart d'un cache de photos vide.
-    if (was !== "connected") { S.attachments.clear(); S.photos.clear(); }
+    if (was !== "connected") { S.attachments.clear(); S.photos.clear(); renderThread(); }
     if (was !== "connected") loadAll();
   }
   render();
@@ -750,6 +755,11 @@ function attachmentView(m, a, rerender) {
     const url = attachmentUrl(a, rerender);
     if (!url) return el("div", { class: "ph" }, el("span", { class: "spinner" }));
     if (url === "outdated") return el("div", { class: "ph" }, "Mettez à jour Bulles sur le téléphone");
+    if (typeof url === "object") {
+      return el("div", { class: "ph", style: "cursor:pointer;text-align:center;padding:10px", title: "Réessayer",
+        onclick: () => { S.attachments.delete(a.id); rerender(); } },
+        el("div", {}, "Photo non reçue", el("br"), el("small", {}, url.error), el("br"), el("u", {}, "Réessayer")));
+    }
     if (a.mime.startsWith("image/")) return el("img", { src: url, alt: "Photo", onclick: () => viewImage(url), onload: keepBottom });
     if (a.mime.startsWith("video/")) return el("video", { src: url, controls: true });
     return el("audio", { src: url, controls: true });
